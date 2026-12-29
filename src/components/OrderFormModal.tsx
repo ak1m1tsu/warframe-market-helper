@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { AlertTriangle, Loader2, Search, X } from "lucide-react";
-import type { CreateOrderRequest, ItemShort } from "../types/wfm";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { AlertTriangle, Loader2, Search, SearchCheck, X } from "lucide-react";
+import type { CreateOrderRequest, ItemShort, OrderWithUser } from "../types/wfm";
+import { formatIpcError } from "../lib/ipc";
 import {
   getItemName,
   hasItemAmberStars,
@@ -11,15 +12,24 @@ import {
   searchItemsCached,
 } from "../lib/filters";
 import {
+  buildInitialOrderFormState,
   getBulkPreview,
   getOrderSubmitLabel,
   getOrderTypeFromMode,
   isBulkOrderMode,
   parseWholeNumber,
   validateAndBuildCreateOrderRequest,
+  type OrderFormInitialDraft,
   type OrderFormMode,
 } from "../lib/orderForm";
 import { ItemImage } from "./ItemImage";
+import { MarketComparePanel, type CompareTarget } from "./MarketComparePanel";
+
+export interface LoadedItemOrders {
+  orders: OrderWithUser[];
+  fetchedAt: number;
+  fromCache: boolean;
+}
 
 interface OrderFormModalProps {
   open: boolean;
@@ -27,6 +37,13 @@ interface OrderFormModalProps {
   favorites: string[];
   busy: boolean;
   error: string | null;
+  initialDraft?: OrderFormInitialDraft | null;
+  currentUserId?: string | null;
+  onLoadItemOrders?: (
+    slug: string,
+    forceRefresh?: boolean,
+  ) => Promise<LoadedItemOrders>;
+  onCopyWhisper?: (text: string, traderName: string) => Promise<void>;
   onClose: () => void;
   onSubmit: (req: CreateOrderRequest) => Promise<void>;
 }
@@ -37,6 +54,10 @@ export function OrderFormModal({
   favorites,
   busy,
   error,
+  initialDraft,
+  currentUserId = null,
+  onLoadItemOrders,
+  onCopyWhisper,
   onClose,
   onSubmit,
 }: OrderFormModalProps) {
@@ -53,21 +74,80 @@ export function OrderFormModal({
   const [cyanStars, setCyanStars] = useState("0");
   const [validationError, setValidationError] = useState<string | null>(null);
 
+  const [showPrices, setShowPrices] = useState(true);
+  const [compareOrders, setCompareOrders] = useState<OrderWithUser[]>([]);
+  const [compareLoading, setCompareLoading] = useState(false);
+  const [compareError, setCompareError] = useState<string | null>(null);
+  const [compareFetchedAt, setCompareFetchedAt] = useState<number | null>(null);
+  const [compareFromCache, setCompareFromCache] = useState(false);
+  const fetchSeqRef = useRef(0);
+
+  const loadPrices = useCallback(
+    async (slug: string, forceRefresh: boolean) => {
+      if (!onLoadItemOrders) return;
+      const seq = ++fetchSeqRef.current;
+      setCompareLoading(true);
+      setCompareError(null);
+      try {
+        const res = await onLoadItemOrders(slug, forceRefresh);
+        if (seq !== fetchSeqRef.current) return;
+        setCompareOrders(res.orders);
+        setCompareFetchedAt(res.fetchedAt);
+        setCompareFromCache(res.fromCache);
+      } catch (err) {
+        if (seq !== fetchSeqRef.current) return;
+        const msg = formatIpcError(err);
+        setCompareError(msg || (err instanceof Error ? err.message : String(err)));
+        setCompareOrders([]);
+        setCompareFetchedAt(null);
+        setCompareFromCache(false);
+      } finally {
+        if (seq === fetchSeqRef.current) {
+          setCompareLoading(false);
+        }
+      }
+    },
+    [onLoadItemOrders],
+  );
+
   useEffect(() => {
     if (!open) return;
+    const defaults = buildInitialOrderFormState(initialDraft);
     setQuery("");
-    setSelectedItem(null);
-    setMode("sell");
-    setPlatinum("10");
-    setQuantity("1");
-    setPerTrade("2");
-    setVisible(true);
-    setRank("0");
-    setSubtype("");
-    setAmberStars("0");
-    setCyanStars("0");
+    setSelectedItem(defaults.selectedItem);
+    setMode(defaults.mode);
+    setPlatinum(defaults.platinum);
+    setQuantity(defaults.quantity);
+    setPerTrade(defaults.perTrade);
+    setVisible(defaults.visible);
+    setRank(defaults.rank);
+    setSubtype(defaults.subtype);
+    setAmberStars(defaults.amberStars);
+    setCyanStars(defaults.cyanStars);
     setValidationError(null);
-  }, [open]);
+    setShowPrices(true);
+    fetchSeqRef.current += 1;
+    setCompareOrders([]);
+    setCompareLoading(false);
+    setCompareError(null);
+    setCompareFetchedAt(null);
+    setCompareFromCache(false);
+  }, [open, initialDraft]);
+
+  useEffect(() => {
+    if (!open || !selectedItem || !onLoadItemOrders) {
+      fetchSeqRef.current += 1;
+      setCompareOrders([]);
+      setCompareLoading(false);
+      setCompareError(null);
+      setCompareFetchedAt(null);
+      setCompareFromCache(false);
+      return;
+    }
+    if (showPrices) {
+      void loadPrices(selectedItem.slug, false);
+    }
+  }, [open, selectedItem?.slug, showPrices, onLoadItemOrders, loadPrices]);
 
   const matches = useMemo(
     () => searchItemsCached(items, query, favorites, 12),
@@ -83,10 +163,25 @@ export function OrderFormModal({
   const showCyan = hasItemCyanStars(selectedItem);
   const isBulk = isBulkOrderMode(mode);
   const showBulkWarning = isBulk && selectedItem !== null && !hasItemBulk(selectedItem);
+  const parsedPlat = parseWholeNumber(platinum);
   const parsedPerTrade = parseWholeNumber(perTrade);
   const validPerTrade = parsedPerTrade !== null && parsedPerTrade >= 2 ? parsedPerTrade : 2;
   const bulkPreview = isBulk ? getBulkPreview(platinum, quantity, perTrade) : null;
-  const orderTypeLabel = getOrderTypeFromMode(mode) === "sell" ? "Sell" : "Buy";
+  const orderType = getOrderTypeFromMode(mode);
+  const orderTypeLabel = orderType === "sell" ? "Sell" : "Buy";
+  const canTogglePrices = Boolean(selectedItem && onLoadItemOrders);
+  const isPricesPaneOpen = Boolean(canTogglePrices && showPrices);
+
+  const compareTarget: CompareTarget = {
+    orderType,
+    platinum: parsedPlat !== null && parsedPlat >= 1 ? parsedPlat : null,
+    perTrade: isBulk ? validPerTrade : 1,
+    rank: showRank ? (parseWholeNumber(rank) ?? undefined) : undefined,
+    subtype:
+      showSubtypes && subtype.trim().length > 0 ? subtype.trim() : undefined,
+    amberStars: showAmber ? (parseWholeNumber(amberStars) ?? undefined) : undefined,
+    cyanStars: showCyan ? (parseWholeNumber(cyanStars) ?? undefined) : undefined,
+  };
 
   function handleModeChange(nextMode: OrderFormMode) {
     setMode(nextMode);
@@ -149,24 +244,55 @@ export function OrderFormModal({
     >
       <div
         style={{ borderRadius: "var(--ui-radius)" }}
-        className="w-full max-w-md border border-border bg-surface shadow-2xl"
+        className={`flex max-h-[90vh] w-full flex-col border border-border bg-surface shadow-2xl ${
+          isPricesPaneOpen ? "max-w-4xl" : "max-w-md"
+        }`}
       >
-        <div className="flex items-center justify-between border-b border-border px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3">
           <h2 className="text-base font-semibold text-foreground">
             New Market Order
           </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={busy}
-            className="rounded p-1 text-muted transition-colors hover:bg-elevated hover:text-foreground"
-            aria-label="Close modal"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            {canTogglePrices && (
+              <button
+                type="button"
+                onClick={() => setShowPrices((v) => !v)}
+                aria-pressed={showPrices}
+                style={{ borderRadius: "var(--ui-radius)" }}
+                className={`flex items-center gap-1.5 border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  showPrices
+                    ? "border-cyan/50 bg-cyan/15 text-cyan"
+                    : "border-border bg-canvas text-muted hover:border-cyan/40 hover:text-foreground"
+                }`}
+              >
+                <SearchCheck className="h-3.5 w-3.5" />
+                {showPrices ? "Hide Prices" : "Market Prices"}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={busy}
+              className="rounded p-1 text-muted transition-colors hover:bg-elevated hover:text-foreground"
+              aria-label="Close modal"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
-        <form onSubmit={handleFormSubmit} noValidate className="space-y-3.5 p-4">
+        <div
+          className={
+            isPricesPaneOpen
+              ? "grid min-h-0 flex-1 grid-cols-1 overflow-y-auto md:grid-cols-[minmax(0,1fr)_minmax(0,420px)] md:overflow-hidden"
+              : "overflow-y-auto"
+          }
+        >
+          <form
+            onSubmit={handleFormSubmit}
+            noValidate
+            className={`space-y-3.5 p-4 ${isPricesPaneOpen ? "md:overflow-y-auto" : ""}`}
+          >
           {/* Item Selector */}
           <div>
             <label className="mb-1.5 block text-xs font-medium text-muted">
@@ -413,10 +539,14 @@ export function OrderFormModal({
             <div className="grid grid-cols-2 gap-3">
               {showRank && selectedItem.maxRank != null && (
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-muted">
+                  <label
+                    htmlFor="order-rank"
+                    className="mb-1 block text-xs font-medium text-muted"
+                  >
                     Rank (0–{selectedItem.maxRank})
                   </label>
                   <select
+                    id="order-rank"
                     value={rank}
                     onChange={(e) => setRank(e.target.value)}
                     style={{ borderRadius: "var(--ui-radius)" }}
@@ -433,10 +563,14 @@ export function OrderFormModal({
 
               {showSubtypes && selectedItem.subtypes && (
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-muted">
+                  <label
+                    htmlFor="order-subtype"
+                    className="mb-1 block text-xs font-medium text-muted"
+                  >
                     Subtype
                   </label>
                   <select
+                    id="order-subtype"
                     value={subtype}
                     onChange={(e) => setSubtype(e.target.value)}
                     style={{ borderRadius: "var(--ui-radius)" }}
@@ -453,10 +587,14 @@ export function OrderFormModal({
 
               {showAmber && selectedItem.maxAmberStars != null && (
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-muted">
+                  <label
+                    htmlFor="order-amber-stars"
+                    className="mb-1 block text-xs font-medium text-muted"
+                  >
                     Amber Stars (0–{selectedItem.maxAmberStars})
                   </label>
                   <input
+                    id="order-amber-stars"
                     type="number"
                     min={0}
                     max={selectedItem.maxAmberStars}
@@ -471,10 +609,14 @@ export function OrderFormModal({
 
               {showCyan && selectedItem.maxCyanStars != null && (
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-muted">
+                  <label
+                    htmlFor="order-cyan-stars"
+                    className="mb-1 block text-xs font-medium text-muted"
+                  >
                     Cyan Stars (0–{selectedItem.maxCyanStars})
                   </label>
                   <input
+                    id="order-cyan-stars"
                     type="number"
                     min={0}
                     max={selectedItem.maxCyanStars}
@@ -529,7 +671,36 @@ export function OrderFormModal({
               {getOrderSubmitLabel(mode)}
             </button>
           </div>
-        </form>
+          </form>
+
+          {isPricesPaneOpen && selectedItem && (
+            <MarketComparePanel
+              resetKey={selectedItem.id}
+              target={compareTarget}
+              item={selectedItem}
+              itemName={getItemName(selectedItem)}
+              currentUserId={currentUserId}
+              orders={compareOrders}
+              loading={compareLoading}
+              error={compareError}
+              fetchedAt={compareFetchedAt}
+              fromCache={compareFromCache}
+              title="Market Prices"
+              quickFillHint="Quick-fill only updates the price input; submit manually."
+              listMaxHeightClass="max-h-[340px]"
+              className="border-t border-border md:min-h-0 md:overflow-y-auto md:border-t-0 md:border-l"
+              onClose={() => setShowPrices(false)}
+              onRefresh={(force) => {
+                void loadPrices(selectedItem.slug, force);
+              }}
+              onApplyPrice={(price) => {
+                setPlatinum(String(price));
+                setValidationError(null);
+              }}
+              onCopyWhisper={onCopyWhisper}
+            />
+          )}
+        </div>
       </div>
     </div>
   );

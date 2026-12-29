@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, RefreshCw, Search, Star, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, RefreshCw, Search, Star, X } from "lucide-react";
 import type { ItemShort, OrderType, OrderWithUser } from "../types/wfm";
 import {
   filterAndSortOrders,
@@ -16,10 +16,15 @@ import {
   type SortDirection,
   type StatusFilter,
 } from "../lib/filters";
+import {
+  getMarketInitialOrderMode,
+  type OrderFormInitialDraft,
+} from "../lib/orderForm";
 import { ItemImage } from "./ItemImage";
 import { OrderList } from "./OrderList";
 
 interface MarketTabProps {
+  authenticated: boolean;
   items: ItemShort[];
   itemsLoading: boolean;
   favorites: string[];
@@ -33,6 +38,7 @@ interface MarketTabProps {
   onRefreshCatalog: () => void;
   onToggleFavorite: (slug: string) => void;
   onRefreshOrders: (force?: boolean) => void;
+  onCreateOrderForItem: (draft: OrderFormInitialDraft) => void;
   onCopyWhisper: (text: string, traderName: string) => Promise<void>;
 }
 
@@ -45,6 +51,7 @@ function formatAge(timestampMs: number, nowMs: number): string {
 }
 
 export function MarketTab({
+  authenticated,
   items,
   itemsLoading,
   favorites,
@@ -58,6 +65,7 @@ export function MarketTab({
   onRefreshCatalog,
   onToggleFavorite,
   onRefreshOrders,
+  onCreateOrderForItem,
   onCopyWhisper,
 }: MarketTabProps) {
   const [query, setQuery] = useState("");
@@ -347,6 +355,38 @@ export function MarketTab({
             </div>
 
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onCreateOrderForItem({
+                    item: selectedItem,
+                    mode: getMarketInitialOrderMode(orderType, bulkFilter, showBulk),
+                    rank: showRank && rankFilter !== "" ? rankFilter : undefined,
+                    subtype:
+                      showSubtypes && subtypeFilter !== ""
+                        ? subtypeFilter
+                        : undefined,
+                    amberStars:
+                      showAmber && amberFilter !== "" ? amberFilter : undefined,
+                    cyanStars:
+                      showCyan && cyanFilter !== "" ? cyanFilter : undefined,
+                  })
+                }
+                style={{ borderRadius: "var(--ui-radius)" }}
+                className={`flex items-center gap-1.5 px-3 py-1.5 text-xs transition-colors ${
+                  authenticated
+                    ? "bg-gold font-semibold text-canvas hover:opacity-90"
+                    : "border border-border bg-elevated font-medium text-foreground/85 hover:border-gold/60 hover:text-gold"
+                }`}
+                title={
+                  authenticated
+                    ? "Create a market order for this item"
+                    : "Sign in to create an order"
+                }
+              >
+                <Plus className="h-4 w-4" />
+                Create Order
+              </button>
               <button
                 type="button"
                 onClick={() => onToggleFavorite(selectedItem.slug)}

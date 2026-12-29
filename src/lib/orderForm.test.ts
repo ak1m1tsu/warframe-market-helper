@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { ItemShort } from "../types/wfm";
 import {
+  buildInitialOrderFormState,
   getBulkPreview,
+  getMarketInitialOrderMode,
   getOrderSubmitLabel,
   getOrderTypeFromMode,
   isBulkOrderMode,
@@ -96,6 +98,73 @@ describe("orderForm helpers", () => {
       fullTrades: 0,
       isMultiple: false,
       suggestedQty: 5,
+    });
+  });
+
+  it("maps Market tab filters to initial order mode", () => {
+    expect(getMarketInitialOrderMode("sell", "all", false)).toBe("sell");
+    expect(getMarketInitialOrderMode("buy", "all", false)).toBe("buy");
+    expect(getMarketInitialOrderMode("sell", "bulk", false)).toBe("sell");
+    expect(getMarketInitialOrderMode("sell", "single", true)).toBe("sell");
+    expect(getMarketInitialOrderMode("sell", "bulk", true)).toBe("bulk_sell");
+    expect(getMarketInitialOrderMode("buy", "bulk", true)).toBe("bulk_buy");
+  });
+
+  it("builds initial order form state from optional drafts", () => {
+    expect(buildInitialOrderFormState()).toEqual({
+      selectedItem: null,
+      mode: "sell",
+      platinum: "10",
+      quantity: "1",
+      perTrade: "2",
+      visible: true,
+      rank: "0",
+      subtype: "",
+      amberStars: "0",
+      cyanStars: "0",
+    });
+
+    const relic = makeItem({
+      id: "relic-1",
+      subtypes: ["intact", "radiant"],
+      maxRank: 5,
+      maxAmberStars: 2,
+      maxCyanStars: 2,
+    });
+    expect(buildInitialOrderFormState({ item: relic })).toEqual({
+      selectedItem: relic,
+      mode: "sell",
+      platinum: "10",
+      quantity: "1",
+      perTrade: "2",
+      visible: true,
+      rank: "0",
+      subtype: "intact",
+      amberStars: "0",
+      cyanStars: "0",
+    });
+
+    expect(
+      buildInitialOrderFormState({
+        item: relic,
+        mode: "bulk_buy",
+        perTrade: "4",
+        rank: "3",
+        subtype: "radiant",
+        amberStars: "1",
+        cyanStars: "2",
+      }),
+    ).toEqual({
+      selectedItem: relic,
+      mode: "bulk_buy",
+      platinum: "10",
+      quantity: "4",
+      perTrade: "4",
+      visible: true,
+      rank: "3",
+      subtype: "radiant",
+      amberStars: "1",
+      cyanStars: "2",
     });
   });
 });

@@ -37,7 +37,8 @@ import { MarketTab } from "./components/MarketTab";
 import { MyOrdersTab } from "./components/MyOrdersTab";
 import { RivensTab } from "./components/RivensTab";
 import { AuthModal } from "./components/AuthModal";
-import { OrderFormModal } from "./components/OrderFormModal";
+import { OrderFormModal, type LoadedItemOrders } from "./components/OrderFormModal";
+import type { OrderFormInitialDraft } from "./lib/orderForm";
 import { SettingsDrawer, type SettingsTab } from "./components/SettingsDrawer";
 import { ToastContainer, type ToastMessage, type ToastTone } from "./components/Toast";
 
@@ -102,6 +103,8 @@ export function App() {
   const [newOrderOpen, setNewOrderOpen] = useState(false);
   const [newOrderBusy, setNewOrderBusy] = useState(false);
   const [newOrderError, setNewOrderError] = useState<string | null>(null);
+  const [newOrderInitialDraft, setNewOrderInitialDraft] =
+    useState<OrderFormInitialDraft | null>(null);
 
   // Compare drawer
   const [compareOrderId, setCompareOrderId] = useState<string | null>(null);
@@ -215,6 +218,31 @@ export function App() {
       setMyOrdersLoading(false);
     }
   }, []);
+
+  const loadCachedItemOrders = useCallback(
+    async (slug: string, forceRefresh = false): Promise<LoadedItemOrders> => {
+      const ttlMs = uiSettings.ordersCacheTtlSec * 1000;
+      if (!forceRefresh) {
+        const cached = getCachedOrders(slug, ttlMs);
+        if (cached) {
+          return {
+            orders: cached.orders,
+            fetchedAt: cached.fetchedAt,
+            fromCache: true,
+          };
+        }
+      }
+
+      const list = await ipc.getItemOrders(slug);
+      const entry = setCachedOrders(slug, list);
+      return {
+        orders: entry.orders,
+        fetchedAt: entry.fetchedAt,
+        fromCache: false,
+      };
+    },
+    [uiSettings.ordersCacheTtlSec],
+  );
 
   const loadItemOrders = useCallback(
     async (slug: string, forceRefresh = false) => {
@@ -538,6 +566,18 @@ export function App() {
     }
   }
 
+  function handleCreateOrderFromMarket(draft: OrderFormInitialDraft) {
+    if (!session.authenticated) {
+      setAuthError(null);
+      setAuthModalOpen(true);
+      pushToast("Sign in to create an order.", "info");
+      return;
+    }
+    setNewOrderError(null);
+    setNewOrderInitialDraft(draft);
+    setNewOrderOpen(true);
+  }
+
   async function handleCreateOrder(req: CreateOrderRequest) {
     setNewOrderBusy(true);
     setNewOrderError(null);
@@ -545,6 +585,16 @@ export function App() {
       const created = await ipc.createOrder(req);
       setMyOrders((prev) => [created, ...prev]);
       setNewOrderOpen(false);
+      setNewOrderInitialDraft(null);
+      if (created.visible) {
+        const createdItem = items.find((i) => i.id === req.itemId);
+        if (createdItem) {
+          invalidateOrdersCache(createdItem.slug);
+          if (selectedItem?.slug === createdItem.slug) {
+            void loadItemOrders(createdItem.slug, true);
+          }
+        }
+      }
       pushToast(
         created.perTrade && created.perTrade > 1
           ? "Bulk order created."
@@ -699,6 +749,7 @@ export function App() {
       >
         {activeTab === "market" ? (
           <MarketTab
+            authenticated={session.authenticated}
             items={items}
             itemsLoading={itemsLoading}
             favorites={favorites}
@@ -714,6 +765,7 @@ export function App() {
             onRefreshOrders={(force = true) =>
               selectedItem && loadItemOrders(selectedItem.slug, force)
             }
+            onCreateOrderForItem={handleCreateOrderFromMarket}
             onCopyWhisper={handleCopyWhisper}
           />
         ) : activeTab === "rivens" ? (
@@ -752,6 +804,7 @@ export function App() {
               setAuthModalOpen(true);
             }}
             onNewOrderClick={() => {
+              setNewOrderInitialDraft(null);
               setNewOrderError(null);
               setNewOrderOpen(true);
             }}
@@ -788,7 +841,16 @@ export function App() {
         favorites={favorites}
         busy={newOrderBusy}
         error={newOrderError}
-        onClose={() => !newOrderBusy && setNewOrderOpen(false)}
+        initialDraft={newOrderInitialDraft}
+        currentUserId={session.user?.id ?? null}
+        onLoadItemOrders={loadCachedItemOrders}
+        onCopyWhisper={handleCopyWhisper}
+        onClose={() => {
+          if (!newOrderBusy) {
+            setNewOrderOpen(false);
+            setNewOrderInitialDraft(null);
+          }
+        }}
         onSubmit={handleCreateOrder}
       />
 

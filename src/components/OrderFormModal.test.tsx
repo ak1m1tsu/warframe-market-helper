@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ItemShort } from "../types/wfm";
+import type { ItemShort, OrderWithUser } from "../types/wfm";
 import { OrderFormModal } from "./OrderFormModal";
 
 vi.mock("./ItemImage", () => ({
@@ -25,6 +25,39 @@ const NON_BULK_ITEM: ItemShort = {
   bulkTradable: false,
   i18n: { en: { name: "Rhino Prime Set" } },
 };
+
+const MOD_ITEM: ItemShort = {
+  id: "mod-1",
+  slug: "blind_rage",
+  tags: ["mod"],
+  maxRank: 10,
+  i18n: { en: { name: "Blind Rage" } },
+};
+
+function makeOrderWithUser(overrides: Partial<OrderWithUser>): OrderWithUser {
+  return {
+    id: overrides.id ?? "ord-1",
+    type: overrides.type ?? "sell",
+    platinum: overrides.platinum ?? 50,
+    quantity: overrides.quantity ?? 1,
+    visible: overrides.visible ?? true,
+    rank: overrides.rank,
+    subtype: overrides.subtype,
+    amberStars: overrides.amberStars,
+    cyanStars: overrides.cyanStars,
+    perTrade: overrides.perTrade,
+    itemId: overrides.itemId ?? MOD_ITEM.id,
+    user: overrides.user ?? {
+      id: "user-other",
+      ingameName: "OtherTenno",
+      slug: "othertenno",
+      reputation: 10,
+      platform: "pc",
+      crossplay: true,
+      status: "ingame",
+    },
+  };
+}
 
 describe("OrderFormModal", () => {
   it("switches to Bulk Sell with defaults, live preview, and matching submit label", () => {
@@ -181,5 +214,154 @@ describe("OrderFormModal", () => {
       visible: true,
     });
     expect("perTrade" in payload).toBe(false);
+  });
+
+  it("pre-fills item, mode, and rank from initialDraft and still allows changing item", () => {
+    render(
+      <OrderFormModal
+        open={true}
+        items={[MOD_ITEM, NON_BULK_ITEM]}
+        favorites={[]}
+        busy={false}
+        error={null}
+        initialDraft={{ item: MOD_ITEM, mode: "buy", rank: "10" }}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("Blind Rage")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Buy" }).getAttribute("aria-pressed")).toBe("true");
+    expect((screen.getByLabelText(/Rank \(0–10\)/i) as HTMLSelectElement).value).toBe("10");
+
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    expect(screen.getByPlaceholderText("Search item...")).toBeTruthy();
+  });
+
+  it("loads live market prices, highlights own order, and quick-fills platinum without auto-submit", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const onLoadItemOrders = vi.fn().mockResolvedValue({
+      orders: [
+        makeOrderWithUser({
+          id: "o-mine",
+          type: "sell",
+          platinum: 30,
+          rank: 10,
+          user: {
+            id: "me-1",
+            ingameName: "MyTenno",
+            slug: "mytenno",
+            reputation: 25,
+            platform: "pc",
+            crossplay: true,
+            status: "ingame",
+          },
+        }),
+        makeOrderWithUser({
+          id: "o-other-1",
+          type: "sell",
+          platinum: 60,
+          rank: 10,
+          user: {
+            id: "u-2",
+            ingameName: "SellerA",
+            slug: "sellera",
+            reputation: 5,
+            platform: "pc",
+            crossplay: true,
+            status: "ingame",
+          },
+        }),
+        makeOrderWithUser({
+          id: "o-other-buy",
+          type: "buy",
+          platinum: 40,
+          rank: 10,
+          user: {
+            id: "u-3",
+            ingameName: "BuyerA",
+            slug: "buyera",
+            reputation: 12,
+            platform: "pc",
+            crossplay: true,
+            status: "ingame",
+          },
+        }),
+        makeOrderWithUser({
+          id: "o-r0",
+          type: "sell",
+          platinum: 15,
+          rank: 0,
+          user: {
+            id: "u-4",
+            ingameName: "UnrankedSeller",
+            slug: "unrankedseller",
+            reputation: 3,
+            platform: "pc",
+            crossplay: true,
+            status: "ingame",
+          },
+        }),
+      ],
+      fetchedAt: Date.now(),
+      fromCache: true,
+    });
+
+    render(
+      <OrderFormModal
+        open={true}
+        items={[MOD_ITEM]}
+        favorites={[]}
+        busy={false}
+        error={null}
+        initialDraft={{ item: MOD_ITEM, mode: "sell", rank: "10" }}
+        currentUserId="me-1"
+        onLoadItemOrders={onLoadItemOrders}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(onLoadItemOrders).toHaveBeenCalledWith("blind_rage", false);
+    });
+
+    expect(await screen.findByText("You")).toBeTruthy();
+    expect(screen.getByText("SellerA")).toBeTruthy();
+    expect(screen.queryByText("UnrankedSeller")).toBeNull();
+
+    // Quick-fill excludes own order (30p) and uses competing best (60p)
+    fireEvent.click(screen.getByRole("button", { name: /Match best/i }));
+    expect((screen.getByLabelText("Platinum") as HTMLInputElement).value).toBe("60");
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /-1p \(sell\)/i }));
+    expect((screen.getByLabelText("Platinum") as HTMLInputElement).value).toBe("59");
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    // Switching mode to Buy syncs live prices panel to buyers
+    fireEvent.click(screen.getByRole("button", { name: "Buy" }));
+    expect(await screen.findByText("BuyerA")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /\+1p \(buy\)/i }));
+    expect((screen.getByLabelText("Platinum") as HTMLInputElement).value).toBe("41");
+
+    // Changing rank syncs rank filter in live prices panel
+    fireEvent.click(screen.getByRole("button", { name: "Sell" }));
+    fireEvent.change(screen.getByLabelText(/Rank \(0–10\)/i), {
+      target: { value: "0" },
+    });
+    expect(await screen.findByText("UnrankedSeller")).toBeTruthy();
+
+    // Refresh forces reload with forceRefresh=true
+    fireEvent.click(screen.getByTitle("Refresh live offers"));
+    await waitFor(() => {
+      expect(onLoadItemOrders).toHaveBeenCalledWith("blind_rage", true);
+    });
+
+    // Toggle Hide Prices / Market Prices
+    fireEvent.click(screen.getByRole("button", { name: "Hide Prices" }));
+    expect(screen.queryByRole("heading", { name: "Market Prices" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Market Prices" }));
+    expect(await screen.findByText("UnrankedSeller")).toBeTruthy();
   });
 });

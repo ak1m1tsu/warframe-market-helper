@@ -4,9 +4,35 @@ import {
   hasItemCyanStars,
   hasItemRank,
   hasItemSubtypes,
+  type BulkFilter,
 } from "./filters";
 
 export type OrderFormMode = "sell" | "buy" | "bulk_sell" | "bulk_buy";
+
+export interface OrderFormInitialDraft {
+  item?: ItemShort | null;
+  mode?: OrderFormMode;
+  platinum?: string;
+  quantity?: string;
+  perTrade?: string;
+  rank?: string;
+  subtype?: string;
+  amberStars?: string;
+  cyanStars?: string;
+}
+
+export interface OrderFormStateDefaults {
+  selectedItem: ItemShort | null;
+  mode: OrderFormMode;
+  platinum: string;
+  quantity: string;
+  perTrade: string;
+  visible: boolean;
+  rank: string;
+  subtype: string;
+  amberStars: string;
+  cyanStars: string;
+}
 
 export interface OrderFormValues {
   selectedItem: ItemShort | null;
@@ -54,6 +80,43 @@ export function getOrderSubmitLabel(mode: OrderFormMode): string {
     case "bulk_buy":
       return "Create Bulk Buy";
   }
+}
+
+export function getMarketInitialOrderMode(
+  orderType: OrderType,
+  bulkFilter: BulkFilter,
+  showBulk: boolean,
+): OrderFormMode {
+  if (showBulk && bulkFilter === "bulk") {
+    return orderType === "buy" ? "bulk_buy" : "bulk_sell";
+  }
+  return orderType;
+}
+
+export function buildInitialOrderFormState(
+  draft?: OrderFormInitialDraft | null,
+): OrderFormStateDefaults {
+  const selectedItem = draft?.item ?? null;
+  const mode = draft?.mode ?? "sell";
+  const isBulk = isBulkOrderMode(mode);
+  const platinum = draft?.platinum ?? "10";
+  const perTrade = draft?.perTrade ?? "2";
+  const parsedPer = parseWholeNumber(perTrade);
+  const validPer = parsedPer !== null && parsedPer >= 2 ? parsedPer : 2;
+  const quantity = draft?.quantity ?? (isBulk ? String(validPer) : "1");
+
+  return {
+    selectedItem,
+    mode,
+    platinum,
+    quantity,
+    perTrade,
+    visible: true,
+    rank: draft?.rank ?? "0",
+    subtype: draft?.subtype ?? selectedItem?.subtypes?.[0] ?? "",
+    amberStars: draft?.amberStars ?? "0",
+    cyanStars: draft?.cyanStars ?? "0",
+  };
 }
 
 export function parseWholeNumber(raw: string): number | null {
