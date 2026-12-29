@@ -4,6 +4,9 @@ use chrono::Utc;
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::Mutex;
 
+use crate::discord::{
+    validate_and_normalize_webhook_url, validate_mention_user_id, TradeClosedNotification,
+};
 use crate::error::AppError;
 use crate::logger::LogEntry;
 use crate::state::{handle_auth_expired, AppState};
@@ -11,9 +14,9 @@ use crate::storage;
 use crate::tray;
 use crate::wfm::http::{compute_market_check, normalize_asset_path, normalize_token};
 use crate::wfm::models::{
-    AuthSessionInfo, CreateOrderRequest, ImageCacheStats, ItemsCache, ItemsResponse,
-    MarketCheckResult, Order, OrderWithUser, ProxyMode, ProxySettings, Transaction,
-    UpdateOrderRequest, UserStatus,
+    AuthSessionInfo, CreateOrderRequest, DiscordConfigView, DiscordSettings, ImageCacheStats,
+    ItemsCache, ItemsResponse, MarketCheckResult, Order, OrderWithUser, ProxyMode, ProxySettings,
+    SaveDiscordSettingsRequest, Transaction, UpdateOrderRequest, UserStatus,
 };
 use crate::wfm::ws::validate_and_normalize_proxy_url;
 
@@ -70,6 +73,7 @@ async fn complete_sign_in(
     *state.token.write().await = Some(token.clone());
     *state.user.write().await = Some(user.clone());
     *state.status.write().await = UserStatus::Invisible;
+    state.discord.on_authenticated().await;
 
     state
         .logger
@@ -110,6 +114,7 @@ pub async fn bootstrap_session(
             *state.token.write().await = Some(token.clone());
             *state.user.write().await = Some(user.clone());
             *state.status.write().await = UserStatus::Invisible;
+            state.discord.on_authenticated().await;
 
             let _ = storage::save_token(&token);
             state
@@ -185,8 +190,10 @@ pub async fn sign_out(app: AppHandle, state: State<'_, AppState>) -> Result<(), 
     *state.token.write().await = None;
     *state.user.write().await = None;
     *state.status.write().await = UserStatus::Invisible;
+    state.my_orders.write().await.clear();
     let _ = storage::clear_token();
     state.ws.disconnect();
+    state.discord.on_ws_intentional_disconnect().await;
     state.logger.info("auth", "Signed out");
     tray::sync_tray_status(&app, UserStatus::Invisible, false);
     let _ = app.emit("wfm:status-changed", UserStatus::Invisible);
@@ -201,6 +208,9 @@ pub async fn set_status(
 ) -> Result<UserStatus, AppError> {
     let _ = require_token(&state).await?;
     *state.status.write().await = status;
+    if status == UserStatus::Invisible {
+        state.discord.on_status_changed_to_invisible().await;
+    }
     state
         .logger
         .info("status", format!("Status changed to {}", status.as_str()));
@@ -308,9 +318,12 @@ pub async fn get_my_orders(
     let token = require_token(&state).await?;
     let res = map_auth_error(&app, &state, state.http.get_my_orders(&token).await).await;
     match &res {
-        Ok(orders) => state
-            .logger
-            .debug("orders", format!("Fetched {} personal orders", orders.len())),
+        Ok(orders) => {
+            *state.my_orders.write().await = orders.clone();
+            state
+                .logger
+                .debug("orders", format!("Fetched {} personal orders", orders.len()));
+        }
         Err(err) => state
             .logger
             .error("orders", format!("Failed fetching personal orders: {err}")),
@@ -327,9 +340,12 @@ pub async fn create_order(
     let token = require_token(&state).await?;
     let res = map_auth_error(&app, &state, state.http.create_order(&token, &req).await).await;
     match &res {
-        Ok(order) => state
-            .logger
-            .info("orders", format!("Created order {}", order.id)),
+        Ok(order) => {
+            state.my_orders.write().await.insert(0, order.clone());
+            state
+                .logger
+                .info("orders", format!("Created order {}", order.id));
+        }
         Err(err) => state
             .logger
             .error("orders", format!("Failed creating order: {err}")),
@@ -352,7 +368,13 @@ pub async fn update_order(
     )
     .await;
     match &res {
-        Ok(_) => state.logger.info("orders", format!("Updated order {id}")),
+        Ok(updated) => {
+            let mut orders = state.my_orders.write().await;
+            if let Some(existing) = orders.iter_mut().find(|o| o.id == id) {
+                *existing = updated.clone();
+            }
+            state.logger.info("orders", format!("Updated order {id}"));
+        }
         Err(err) => state
             .logger
             .error("orders", format!("Failed updating order {id}: {err}")),
@@ -368,6 +390,13 @@ pub async fn close_order(
     quantity: u32,
 ) -> Result<Transaction, AppError> {
     let token = require_token(&state).await?;
+    let order_snapshot = state
+        .my_orders
+        .read()
+        .await
+        .iter()
+        .find(|o| o.id == id)
+        .cloned();
     let res = map_auth_error(
         &app,
         &state,
@@ -375,9 +404,90 @@ pub async fn close_order(
     )
     .await;
     match &res {
-        Ok(_) => state
-            .logger
-            .info("orders", format!("Closed {quantity} unit(s) of order {id}")),
+        Ok(tx) => {
+            state
+                .logger
+                .info("orders", format!("Closed {quantity} unit(s) of order {id}"));
+
+            let remaining_quantity = {
+                let mut orders = state.my_orders.write().await;
+                if let Some(pos) = orders.iter().position(|o| o.id == id) {
+                    let next_qty = orders[pos].quantity.saturating_sub(quantity);
+                    if next_qty == 0 {
+                        orders.remove(pos);
+                    } else {
+                        orders[pos].quantity = next_qty;
+                    }
+                    Some(next_qty)
+                } else {
+                    None
+                }
+            };
+
+            let ingame_name = state
+                .user
+                .read()
+                .await
+                .as_ref()
+                .map(|u| u.ingame_name.clone());
+
+            let notification = if let Some(order) = order_snapshot {
+                let item_meta = state.items_cache.read().await.as_ref().and_then(|cache| {
+                    cache.items.iter().find(|item| item.id == order.item_id).map(|item| {
+                        let en = item.i18n.en.as_ref();
+                        let name = en
+                            .map(|e| e.name.clone())
+                            .unwrap_or_else(|| item.slug.clone());
+                        let thumb = en.and_then(|e| e.thumb.clone().or_else(|| e.icon.clone()));
+                        (name, item.slug.clone(), thumb)
+                    })
+                });
+                let (item_name, item_slug, item_thumb) = match item_meta {
+                    Some((name, slug, thumb)) => (name, Some(slug), thumb),
+                    None => (order.item_id.clone(), None, None),
+                };
+
+                Some(TradeClosedNotification {
+                    order_type: order.order_type,
+                    item_name,
+                    item_slug,
+                    item_thumb,
+                    unit_platinum: tx.platinum.unwrap_or(order.platinum),
+                    closed_quantity: quantity,
+                    per_trade: order.per_trade,
+                    remaining_quantity,
+                    rank: order.rank,
+                    charges: order.charges,
+                    subtype: order.subtype,
+                    amber_stars: order.amber_stars,
+                    cyan_stars: order.cyan_stars,
+                    ingame_name,
+                })
+            } else if let Some(order_type) = tx.order_type {
+                Some(TradeClosedNotification {
+                    order_type,
+                    item_name: format!("Order {id}"),
+                    item_slug: None,
+                    item_thumb: None,
+                    unit_platinum: tx.platinum.unwrap_or(0),
+                    closed_quantity: tx.quantity.unwrap_or(quantity),
+                    per_trade: None,
+                    remaining_quantity,
+                    rank: None,
+                    charges: None,
+                    subtype: None,
+                    amber_stars: None,
+                    cyan_stars: None,
+                    ingame_name,
+                })
+            } else {
+                None
+            };
+
+            if let Some(note) = notification {
+                state.discord.notify_trade_closed(note).await;
+            }
+        }
         Err(err) => state
             .logger
             .error("orders", format!("Failed closing order {id}: {err}")),
@@ -394,7 +504,10 @@ pub async fn delete_order(
     let token = require_token(&state).await?;
     let res = map_auth_error(&app, &state, state.http.delete_order(&token, &id).await).await;
     match &res {
-        Ok(()) => state.logger.info("orders", format!("Deleted order {id}")),
+        Ok(()) => {
+            state.my_orders.write().await.retain(|o| o.id != id);
+            state.logger.info("orders", format!("Deleted order {id}"));
+        }
         Err(err) => state
             .logger
             .error("orders", format!("Failed deleting order {id}: {err}")),
@@ -580,6 +693,7 @@ pub async fn set_proxy_settings(
     };
 
     state.http.apply_proxy(&normalized)?;
+    state.discord.apply_proxy(&normalized)?;
     storage::save_proxy_settings(&state.data_dir, &normalized)?;
     *state.proxy_settings.write().await = normalized.clone();
     state.ws.set_proxy(normalized.clone());
@@ -587,4 +701,76 @@ pub async fn set_proxy_settings(
         .logger
         .info("network", format!("Proxy settings updated: {log_desc}"));
     Ok(normalized)
+}
+
+#[tauri::command]
+pub async fn get_discord_settings(
+    state: State<'_, AppState>,
+) -> Result<DiscordConfigView, AppError> {
+    Ok(state.discord.get_config_view().await)
+}
+
+#[tauri::command]
+pub async fn save_discord_settings(
+    state: State<'_, AppState>,
+    req: SaveDiscordSettingsRequest,
+) -> Result<DiscordConfigView, AppError> {
+    let mention_user_id = validate_mention_user_id(req.mention_user_id.as_deref())
+        .map_err(AppError::Validation)?;
+
+    let next_webhook = if req.clear_webhook_url {
+        storage::clear_discord_webhook_url()?;
+        state.logger.info("discord", "Cleared saved webhook URL");
+        None
+    } else if let Some(raw_url) = req
+        .new_webhook_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let normalized =
+            validate_and_normalize_webhook_url(raw_url).map_err(AppError::Validation)?;
+        storage::save_discord_webhook_url(&normalized)?;
+        state.logger.info(
+            "discord",
+            format!(
+                "Saved webhook URL ({})",
+                crate::discord::redact_webhook_url(&normalized)
+            ),
+        );
+        Some(normalized)
+    } else {
+        storage::load_discord_webhook_url().ok().flatten()
+    };
+
+    let settings = DiscordSettings {
+        enabled: req.enabled,
+        notify_trade_closed: req.notify_trade_closed,
+        notify_auth_expired: req.notify_auth_expired,
+        notify_ws_disconnect: req.notify_ws_disconnect,
+        mention_user_id,
+    };
+    storage::save_discord_settings(&state.data_dir, &settings)?;
+    let view = state.discord.update_config(settings, next_webhook).await;
+    state.logger.info(
+        "discord",
+        format!(
+            "Discord settings saved (enabled={}, configured={})",
+            view.settings.enabled, view.has_webhook_url
+        ),
+    );
+    Ok(view)
+}
+
+#[tauri::command]
+pub async fn test_discord_webhook(
+    state: State<'_, AppState>,
+) -> Result<DiscordConfigView, AppError> {
+    let ingame_name = state
+        .user
+        .read()
+        .await
+        .as_ref()
+        .map(|u| u.ingame_name.clone());
+    state.discord.send_test(ingame_name).await
 }

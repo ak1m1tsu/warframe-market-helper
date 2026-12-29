@@ -6,16 +6,20 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{Mutex, RwLock};
 
+use crate::discord::DiscordNotifier;
 use crate::logger::AppLogger;
 use crate::storage;
 use crate::tray;
 use crate::wfm::http::WfmHttpClient;
-use crate::wfm::models::{ItemsCache, ProxySettings, UserPrivate, UserStatus, WsConnectionState};
+use crate::wfm::models::{
+    ItemsCache, Order, ProxySettings, UserPrivate, UserStatus, WsConnectionState,
+};
 use crate::wfm::ws::WsManager;
 
 pub struct AppState {
     pub http: WfmHttpClient,
     pub ws: WsManager,
+    pub discord: DiscordNotifier,
     pub logger: AppLogger,
     pub data_dir: PathBuf,
     pub token: RwLock<Option<String>>,
@@ -24,15 +28,18 @@ pub struct AppState {
     pub ws_state: RwLock<WsConnectionState>,
     pub items_cache: RwLock<Option<ItemsCache>>,
     pub favorites: RwLock<Vec<String>>,
+    pub my_orders: RwLock<Vec<Order>>,
     pub proxy_settings: RwLock<ProxySettings>,
     pub image_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     pub is_exiting: AtomicBool,
 }
 
 impl AppState {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         http: WfmHttpClient,
         ws: WsManager,
+        discord: DiscordNotifier,
         logger: AppLogger,
         data_dir: PathBuf,
         items_cache: Option<ItemsCache>,
@@ -42,6 +49,7 @@ impl AppState {
         Self {
             http,
             ws,
+            discord,
             logger,
             data_dir,
             token: RwLock::new(None),
@@ -50,6 +58,7 @@ impl AppState {
             ws_state: RwLock::new(WsConnectionState::Disconnected),
             items_cache: RwLock::new(items_cache),
             favorites: RwLock::new(favorites),
+            my_orders: RwLock::new(Vec::new()),
             proxy_settings: RwLock::new(proxy_settings),
             image_locks: Mutex::new(HashMap::new()),
             is_exiting: AtomicBool::new(false),
@@ -61,11 +70,25 @@ pub async fn handle_auth_expired(app: &AppHandle, state: &AppState) {
     state
         .logger
         .warn("auth", "Session expired or unauthorized; cleared local session");
+    let ingame_name = state
+        .user
+        .read()
+        .await
+        .as_ref()
+        .map(|u| u.ingame_name.clone());
     *state.token.write().await = None;
     *state.user.write().await = None;
     *state.status.write().await = UserStatus::Invisible;
+    state.my_orders.write().await.clear();
     let _ = storage::clear_token();
     state.ws.disconnect();
+    state
+        .discord
+        .notify_auth_expired(
+            Some("Session token expired or unauthorized".to_string()),
+            ingame_name,
+        )
+        .await;
     tray::sync_tray_status(app, UserStatus::Invisible, false);
     let _ = app.emit("wfm:auth-expired", ());
     let _ = app.emit("wfm:status-changed", UserStatus::Invisible);

@@ -163,6 +163,34 @@ export interface ProxySettings {
   url: string;
 }
 
+export interface DiscordDeliveryStatus {
+  lastAttemptMs?: number;
+  lastSuccessMs?: number;
+  lastEvent?: string;
+  lastError?: string;
+}
+
+export interface DiscordConfigView {
+  enabled: boolean;
+  notifyTradeClosed: boolean;
+  notifyAuthExpired: boolean;
+  notifyWsDisconnect: boolean;
+  mentionUserId?: string;
+  hasWebhookUrl: boolean;
+  webhookUrlHint?: string;
+  delivery: DiscordDeliveryStatus;
+}
+
+export interface SaveDiscordSettingsRequest {
+  enabled: boolean;
+  notifyTradeClosed: boolean;
+  notifyAuthExpired: boolean;
+  notifyWsDisconnect: boolean;
+  mentionUserId?: string;
+  newWebhookUrl?: string;
+  clearWebhookUrl?: boolean;
+}
+
 export type AppLogLevel = "debug" | "info" | "warn" | "error";
 
 export interface AppLogEntry {
@@ -178,4 +206,5 @@ export const WFM_EVENTS = {
   STATUS_CHANGED: "wfm:status-changed",
   AUTH_EXPIRED: "wfm:auth-expired",
   APP_LOG: "wfm:app-log",
+  DISCORD_STATUS: "wfm:discord-status",
 } as const;

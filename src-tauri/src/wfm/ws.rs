@@ -671,9 +671,15 @@ async fn ws_worker(
                     current_proxy = proxy;
                 }
                 Some(WsCommand::Disconnect) => {
+                    if let Some(state) = app.try_state::<AppState>() {
+                        state.discord.on_ws_intentional_disconnect().await;
+                    }
                     emit_ws_state(&app, &logger, WsConnectionState::Disconnected).await;
                 }
                 Some(WsCommand::Shutdown(tx)) => {
+                    if let Some(state) = app.try_state::<AppState>() {
+                        state.discord.on_ws_intentional_disconnect().await;
+                    }
                     emit_ws_state(&app, &logger, WsConnectionState::Disconnected).await;
                     let _ = tx.send(());
                     break;
@@ -738,10 +744,16 @@ async fn ws_worker(
                             }
                             Some(WsCommand::Disconnect) => {
                                 current_token = None;
+                                if let Some(state) = app.try_state::<AppState>() {
+                                    state.discord.on_ws_intentional_disconnect().await;
+                                }
                                 emit_ws_state(&app, &logger, WsConnectionState::Disconnected).await;
                                 break None;
                             }
                             Some(WsCommand::Shutdown(tx)) => {
+                                if let Some(state) = app.try_state::<AppState>() {
+                                    state.discord.on_ws_intentional_disconnect().await;
+                                }
                                 emit_ws_state(&app, &logger, WsConnectionState::Disconnected).await;
                                 let _ = tx.send(());
                                 return;
@@ -763,6 +775,12 @@ async fn ws_worker(
         let ws_stream = match connect_result {
             Ok(stream) => stream,
             Err(message) => {
+                if let Some(state) = app.try_state::<AppState>() {
+                    state
+                        .discord
+                        .on_ws_unexpected_drop(app.clone(), message.clone())
+                        .await;
+                }
                 emit_ws_state(&app, &logger, WsConnectionState::Error { message }).await;
                 if wait_backoff(
                     &mut cmd_rx,
@@ -785,6 +803,7 @@ async fn ws_worker(
         let (mut ws_write, mut ws_read) = ws_stream.split();
         let mut authenticated = false;
         let mut auth_failed = false;
+        let mut drop_reason = "WebSocket connection closed unexpectedly".to_string();
 
         emit_ws_state(&app, &logger, WsConnectionState::Authenticating).await;
         logger.debug("ws", "Sending @wfm|cmd/auth/signIn (token redacted)");
@@ -792,6 +811,15 @@ async fn ws_worker(
         let signin_msg = make_auth_signin_msg(&token);
         if send_ws_json(&mut ws_write, &signin_msg).await.is_err() {
             logger.warn("ws", "Failed sending @wfm|cmd/auth/signIn");
+            if let Some(state) = app.try_state::<AppState>() {
+                state
+                    .discord
+                    .on_ws_unexpected_drop(
+                        app.clone(),
+                        "Failed sending authentication frame".to_string(),
+                    )
+                    .await;
+            }
             emit_ws_state(&app, &logger, WsConnectionState::Disconnected).await;
             if wait_backoff(
                 &mut cmd_rx,
@@ -823,6 +851,18 @@ async fn ws_worker(
                                 "@wfm|cmd/auth/signIn:ok" => {
                                     authenticated = true;
                                     logger.info("ws", "Received @wfm|cmd/auth/signIn:ok");
+                                    if let Some(state) = app.try_state::<AppState>() {
+                                        let ingame_name = state
+                                            .user
+                                            .read()
+                                            .await
+                                            .as_ref()
+                                            .map(|u| u.ingame_name.clone());
+                                        state
+                                            .discord
+                                            .on_ws_connected(desired_status, ingame_name)
+                                            .await;
+                                    }
                                     emit_ws_state(&app, &logger, WsConnectionState::Connected).await;
                                     logger.debug(
                                         "ws",
@@ -852,6 +892,18 @@ async fn ws_worker(
                                     logger.error("ws", format!("{}: {message}", msg.route));
                                     current_token = None;
                                     auth_failed = true;
+                                    if let Some(state) = app.try_state::<AppState>() {
+                                        let ingame_name = state
+                                            .user
+                                            .read()
+                                            .await
+                                            .as_ref()
+                                            .map(|u| u.ingame_name.clone());
+                                        state
+                                            .discord
+                                            .notify_auth_expired(Some(message.clone()), ingame_name)
+                                            .await;
+                                    }
                                     emit_ws_state(&app, &logger, WsConnectionState::Error { message }).await;
                                     let _ = app.emit("wfm:auth-expired", ());
                                     let _ = ws_write.send(Message::Close(None)).await;
@@ -877,20 +929,28 @@ async fn ws_worker(
                         }
                         Some(Ok(Message::Close(frame))) => {
                             match frame {
-                                Some(cf) => logger.warn(
-                                    "ws",
-                                    format!("Server closed WebSocket ({:?}: {})", cf.code, cf.reason),
-                                ),
-                                None => logger.warn("ws", "Server closed WebSocket"),
+                                Some(cf) => {
+                                    drop_reason = format!(
+                                        "Server closed WebSocket ({:?}: {})",
+                                        cf.code, cf.reason
+                                    );
+                                    logger.warn("ws", drop_reason.clone());
+                                }
+                                None => {
+                                    drop_reason = "Server closed WebSocket".to_string();
+                                    logger.warn("ws", drop_reason.clone());
+                                }
                             }
                             break;
                         }
                         Some(Err(err)) => {
-                            logger.warn("ws", format!("WebSocket read error: {err}"));
+                            drop_reason = format!("WebSocket read error: {err}");
+                            logger.warn("ws", drop_reason.clone());
                             break;
                         }
                         None => {
-                            logger.warn("ws", "WebSocket stream ended");
+                            drop_reason = "WebSocket stream ended".to_string();
+                            logger.warn("ws", drop_reason.clone());
                             break;
                         }
                         _ => {}
@@ -948,6 +1008,9 @@ async fn ws_worker(
                         Some(WsCommand::Disconnect) => {
                             logger.info("ws", "Disconnecting WebSocket");
                             current_token = None;
+                            if let Some(state) = app.try_state::<AppState>() {
+                                state.discord.on_ws_intentional_disconnect().await;
+                            }
                             if authenticated {
                                 let _ = send_ws_json(&mut ws_write, &make_auth_signout_msg()).await;
                             }
@@ -957,6 +1020,9 @@ async fn ws_worker(
                         }
                         Some(WsCommand::Shutdown(tx)) => {
                             logger.info("ws", "Shutting down WebSocket");
+                            if let Some(state) = app.try_state::<AppState>() {
+                                state.discord.on_ws_intentional_disconnect().await;
+                            }
                             if authenticated {
                                 let invisible_msg = make_status_set_msg(UserStatus::Invisible);
                                 let _ = send_ws_json(&mut ws_write, &invisible_msg).await;
@@ -989,6 +1055,12 @@ async fn ws_worker(
             continue;
         }
 
+        if let Some(state) = app.try_state::<AppState>() {
+            state
+                .discord
+                .on_ws_unexpected_drop(app.clone(), drop_reason)
+                .await;
+        }
         emit_ws_state(&app, &logger, WsConnectionState::Disconnected).await;
         if wait_backoff(
             &mut cmd_rx,

@@ -3,10 +3,13 @@ import type {
   AppLogEntry,
   AuthSessionInfo,
   CreateOrderRequest,
+  DiscordConfigView,
+  DiscordDeliveryStatus,
   ItemShort,
   Order,
   OrderWithUser,
   ProxySettings,
+  SaveDiscordSettingsRequest,
   UpdateOrderRequest,
   UserStatus,
   WsConnectionState,
@@ -48,6 +51,14 @@ export function App() {
   const [proxySettings, setProxySettings] = useState<ProxySettings>({
     mode: "system",
     url: "",
+  });
+  const [discordConfig, setDiscordConfig] = useState<DiscordConfigView>({
+    enabled: false,
+    notifyTradeClosed: true,
+    notifyAuthExpired: true,
+    notifyWsDisconnect: true,
+    hasWebhookUrl: false,
+    delivery: {},
   });
   const [appLogs, setAppLogs] = useState<AppLogEntry[]>([]);
   const settingsSaveTimerRef = useRef<number | null>(null);
@@ -220,7 +231,7 @@ export function App() {
       }
 
       try {
-        const [u1, u2, u3, u4] = await Promise.all([
+        const [u1, u2, u3, u4, u5] = await Promise.all([
           ipc.onWsState((wsState: WsConnectionState) => {
             if (!active) return;
             setSession((prev) => ({ ...prev, wsState }));
@@ -252,8 +263,12 @@ export function App() {
               return next.length > 500 ? next.slice(next.length - 500) : next;
             });
           }),
+          ipc.onDiscordStatus((delivery: DiscordDeliveryStatus) => {
+            if (!active) return;
+            setDiscordConfig((prev) => ({ ...prev, delivery }));
+          }),
         ]);
-        unlisteners.push(u1, u2, u3, u4);
+        unlisteners.push(u1, u2, u3, u4, u5);
       } catch {
         // Ignore when running outside Tauri webview (e.g., plain browser preview)
       }
@@ -278,6 +293,13 @@ export function App() {
       try {
         const savedProxy = await ipc.getProxySettings();
         if (active) setProxySettings(savedProxy);
+      } catch {
+        // Non-fatal outside Tauri runtime
+      }
+
+      try {
+        const savedDiscord = await ipc.getDiscordSettings();
+        if (active) setDiscordConfig(savedDiscord);
       } catch {
         // Non-fatal outside Tauri runtime
       }
@@ -345,6 +367,20 @@ export function App() {
     const saved = await ipc.setProxySettings(next);
     setProxySettings(saved);
     return saved;
+  }
+
+  async function handleSaveDiscordSettings(
+    req: SaveDiscordSettingsRequest,
+  ): Promise<DiscordConfigView> {
+    const saved = await ipc.saveDiscordSettings(req);
+    setDiscordConfig(saved);
+    return saved;
+  }
+
+  async function handleTestDiscordWebhook(): Promise<DiscordConfigView> {
+    const updated = await ipc.testDiscordWebhook();
+    setDiscordConfig(updated);
+    return updated;
   }
 
   async function handleClearImageCache() {
@@ -686,6 +722,7 @@ export function App() {
         onTabChange={setSettingsTab}
         settings={uiSettings}
         proxySettings={proxySettings}
+        discordConfig={discordConfig}
         wsState={session.wsState}
         authenticated={session.authenticated}
         userStatus={session.status}
@@ -693,6 +730,8 @@ export function App() {
         logs={appLogs}
         onChange={setUiSettings}
         onSaveProxySettings={handleSaveProxySettings}
+        onSaveDiscordSettings={handleSaveDiscordSettings}
+        onTestDiscordWebhook={handleTestDiscordWebhook}
         onClose={() => setSettingsOpen(false)}
         onClearOrdersCache={() => {
           invalidateOrdersCache();

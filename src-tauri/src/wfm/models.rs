@@ -291,6 +291,72 @@ pub struct ProxySettings {
     pub url: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscordSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub notify_trade_closed: bool,
+    #[serde(default = "default_true")]
+    pub notify_auth_expired: bool,
+    #[serde(default = "default_true")]
+    pub notify_ws_disconnect: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mention_user_id: Option<String>,
+}
+
+impl Default for DiscordSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            notify_trade_closed: true,
+            notify_auth_expired: true,
+            notify_ws_disconnect: true,
+            mention_user_id: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscordDeliveryStatus {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_attempt_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_success_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_event: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscordConfigView {
+    #[serde(flatten)]
+    pub settings: DiscordSettings,
+    pub has_webhook_url: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub webhook_url_hint: Option<String>,
+    pub delivery: DiscordDeliveryStatus,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveDiscordSettingsRequest {
+    pub enabled: bool,
+    pub notify_trade_closed: bool,
+    pub notify_auth_expired: bool,
+    pub notify_ws_disconnect: bool,
+    #[serde(default)]
+    pub mention_user_id: Option<String>,
+    #[serde(default)]
+    pub new_webhook_url: Option<String>,
+    #[serde(default)]
+    pub clear_webhook_url: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemsResponse {

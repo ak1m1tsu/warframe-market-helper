@@ -7,12 +7,15 @@ import {
   type AppLogEntry,
   type AuthSessionInfo,
   type CreateOrderRequest,
+  type DiscordConfigView,
+  type DiscordDeliveryStatus,
   type ImageCacheStats,
   type ItemsResponse,
   type MarketCheckResult,
   type Order,
   type OrderWithUser,
   type ProxySettings,
+  type SaveDiscordSettingsRequest,
   type Transaction,
   type UpdateOrderRequest,
   type UserStatus,
@@ -147,6 +150,28 @@ export function getProxySettings(): Promise<ProxySettings> {
 
 export function setProxySettings(settings: ProxySettings): Promise<ProxySettings> {
   return invoke<ProxySettings>("set_proxy_settings", { settings });
+}
+
+export function getDiscordSettings(): Promise<DiscordConfigView> {
+  return invoke<DiscordConfigView>("get_discord_settings");
+}
+
+export function saveDiscordSettings(
+  req: SaveDiscordSettingsRequest,
+): Promise<DiscordConfigView> {
+  return invoke<DiscordConfigView>("save_discord_settings", { req });
+}
+
+export function testDiscordWebhook(): Promise<DiscordConfigView> {
+  return invoke<DiscordConfigView>("test_discord_webhook");
+}
+
+export function onDiscordStatus(
+  handler: (delivery: DiscordDeliveryStatus) => void,
+): Promise<UnlistenFn> {
+  return listen<DiscordDeliveryStatus>(WFM_EVENTS.DISCORD_STATUS, (event) => {
+    handler(event.payload);
+  });
 }
 
 export function onAppLog(

@@ -4,16 +4,18 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use crate::error::AppError;
-use crate::wfm::models::{ImageCacheStats, ItemsCache, ProxySettings};
+use crate::wfm::models::{DiscordSettings, ImageCacheStats, ItemsCache, ProxySettings};
 
 const KEYRING_SERVICE: &str = "warframe-market-helper";
 const KEYRING_USERNAME: &str = "wfm-jwt";
+const KEYRING_DISCORD_WEBHOOK: &str = "discord-webhook-url";
 
 const DEVICE_ID_FILE: &str = "device_id.txt";
 const ITEMS_CACHE_FILE: &str = "items_cache.json";
 const FAVORITES_FILE: &str = "favorites.json";
 const UI_SETTINGS_FILE: &str = "ui_settings.json";
 const PROXY_SETTINGS_FILE: &str = "proxy_settings.json";
+const DISCORD_SETTINGS_FILE: &str = "discord_settings.json";
 const IMAGE_CACHE_DIR: &str = "image_cache";
 
 pub const ITEMS_CACHE_TTL_SECS: i64 = 86_400;
@@ -44,6 +46,39 @@ pub fn clear_token() -> Result<(), AppError> {
     match entry.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(AppError::Storage(format!("Failed to clear token: {e}"))),
+    }
+}
+
+fn discord_webhook_entry() -> Result<keyring::Entry, AppError> {
+    keyring::Entry::new(KEYRING_SERVICE, KEYRING_DISCORD_WEBHOOK)
+        .map_err(|e| AppError::Storage(format!("Failed to access credential store: {e}")))
+}
+
+pub fn save_discord_webhook_url(url: &str) -> Result<(), AppError> {
+    let entry = discord_webhook_entry()?;
+    entry
+        .set_password(url)
+        .map_err(|e| AppError::Storage(format!("Failed to save Discord webhook URL: {e}")))
+}
+
+pub fn load_discord_webhook_url() -> Result<Option<String>, AppError> {
+    let entry = discord_webhook_entry()?;
+    match entry.get_password() {
+        Ok(url) => Ok(Some(url)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => Err(AppError::Storage(format!(
+            "Failed to load Discord webhook URL: {e}"
+        ))),
+    }
+}
+
+pub fn clear_discord_webhook_url() -> Result<(), AppError> {
+    let entry = discord_webhook_entry()?;
+    match entry.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(AppError::Storage(format!(
+            "Failed to clear Discord webhook URL: {e}"
+        ))),
     }
 }
 
@@ -147,6 +182,25 @@ pub fn save_proxy_settings(data_dir: &Path, settings: &ProxySettings) -> Result<
     let content = serde_json::to_string_pretty(settings)?;
     fs::write(&path, content)
         .map_err(|e| AppError::Storage(format!("Failed to write proxy settings: {e}")))
+}
+
+pub fn load_discord_settings(data_dir: &Path) -> Result<DiscordSettings, AppError> {
+    let path = data_dir.join(DISCORD_SETTINGS_FILE);
+    if !path.exists() {
+        return Ok(DiscordSettings::default());
+    }
+    let content = fs::read_to_string(&path)
+        .map_err(|e| AppError::Storage(format!("Failed to read Discord settings: {e}")))?;
+    let settings: DiscordSettings = serde_json::from_str(&content)?;
+    Ok(settings)
+}
+
+pub fn save_discord_settings(data_dir: &Path, settings: &DiscordSettings) -> Result<(), AppError> {
+    ensure_dir(data_dir)?;
+    let path = data_dir.join(DISCORD_SETTINGS_FILE);
+    let content = serde_json::to_string_pretty(settings)?;
+    fs::write(&path, content)
+        .map_err(|e| AppError::Storage(format!("Failed to write Discord settings: {e}")))
 }
 
 fn fnv1a_64(bytes: &[u8], seed: u64) -> u64 {
@@ -373,6 +427,29 @@ mod tests {
         };
         save_proxy_settings(dir.path(), &custom).unwrap();
         let loaded = load_proxy_settings(dir.path()).unwrap();
+        assert_eq!(loaded, custom);
+    }
+
+    #[test]
+    fn discord_settings_round_trip() {
+        let dir = TempDir::new("discord_settings");
+        let default_loaded = load_discord_settings(dir.path()).unwrap();
+        assert_eq!(default_loaded, DiscordSettings::default());
+        assert!(!default_loaded.enabled);
+        assert!(default_loaded.notify_trade_closed);
+        assert!(default_loaded.notify_auth_expired);
+        assert!(default_loaded.notify_ws_disconnect);
+        assert!(default_loaded.mention_user_id.is_none());
+
+        let custom = DiscordSettings {
+            enabled: true,
+            notify_trade_closed: true,
+            notify_auth_expired: false,
+            notify_ws_disconnect: true,
+            mention_user_id: Some("123456789012345678".to_string()),
+        };
+        save_discord_settings(dir.path(), &custom).unwrap();
+        let loaded = load_discord_settings(dir.path()).unwrap();
         assert_eq!(loaded, custom);
     }
 

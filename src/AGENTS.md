@@ -16,7 +16,7 @@
 - `components/MyOrdersTab.tsx`: User's own orders, inline edit (`platinum`, `quantity`, `perTrade`, `visible`), `-M Sold`/`-M Bought` close, delete, **Compare** button.
 - `components/MarketCheckDrawer.tsx`: My Orders **Compare** drawer — scrollable list of all matching offers, Market-style filters/sorting, `You` highlight, bulk display, whisper copy, manual quick-fill (`Match best`, `-1p`/`+1p`).
 - `components/OrderFormModal.tsx`: Create sell/buy order modal with `perTrade` (bulk) input, live total preview, `quantity >= perTrade` validation.
-- `components/SettingsDrawer.tsx`: Tabs `appearance` (theme/scale/cache + import/export), `network` (`ProxyMode` + URL), `debug` (live `wfm:app-log` viewer).
+- `components/SettingsDrawer.tsx`: Tabs `appearance` (theme/scale/cache + import/export), `network` (`ProxyMode` + URL), `discord` (webhook URL hint/replace/clear, event toggles, optional alert User ID, test send, last delivery status), `debug` (live `wfm:app-log` viewer).
 - `components/ItemImage.tsx`: Cached thumbnail renderer; **borderless** (`bg-transparent`, no border) to blend into parent background.
 - `components/AuthModal.tsx`, `components/Toast.tsx`: Sign-in modal (password/JWT) and toast notifications.
 

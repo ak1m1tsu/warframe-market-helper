@@ -26,9 +26,9 @@ Do not scan or read unless explicitly asked:
 Keep Rust and TypeScript in sync when changing IPC, events, or models:
 - **IPC commands**: `src-tauri/src/commands.rs` + registered in `src-tauri/src/lib.rs` <-> `src/lib/ipc.ts`
 - **DTOs**: `src-tauri/src/wfm/models.rs` <-> `src/types/wfm.ts`
-- **Events (`WFM_EVENTS`)**: `wfm:ws-state`, `wfm:status-changed`, `wfm:auth-expired`, `wfm:app-log`
+- **Events (`WFM_EVENTS`)**: `wfm:ws-state`, `wfm:status-changed`, `wfm:auth-expired`, `wfm:app-log`, `wfm:discord-status`
 - **Bulk orders (`perTrade`)**: WFM v2 sends `platinum` = unit price (`N`), `perTrade` = duplicates per trade (`M`), `quantity` = total items (multiples of `M`). Total trade price is `X = N * M`.
 
 ## Guardrails
-- Never log, export, hardcode, or commit JWTs, passwords, emails, or proxy credentials. `proxy_settings.json` stays separate from exported `ui_settings.json`.
+- Never log, export, hardcode, or commit JWTs, passwords, emails, proxy credentials, or Discord webhook URLs. `proxy_settings.json` and `discord_settings.json` stay separate from exported `ui_settings.json`.
 - Zero auto-botting / auto-undercutting: quick-fill actions only pre-fill inputs for manual Save.

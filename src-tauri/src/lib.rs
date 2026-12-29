@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod discord;
 pub mod error;
 pub mod logger;
 pub mod state;
@@ -10,6 +11,7 @@ use std::sync::atomic::Ordering;
 
 use tauri::{Manager, WindowEvent};
 
+use crate::discord::DiscordNotifier;
 use crate::logger::AppLogger;
 use crate::state::AppState;
 use crate::wfm::http::WfmHttpClient;
@@ -41,12 +43,38 @@ pub fn run() {
                 }
             };
             let ws = WsManager::spawn(app.handle().clone(), logger.clone(), proxy_settings.clone());
+            let discord_settings = storage::load_discord_settings(&data_dir).unwrap_or_default();
+            let discord_webhook = storage::load_discord_webhook_url().ok().flatten();
+            let discord = match DiscordNotifier::new(
+                app.handle().clone(),
+                logger.clone(),
+                &proxy_settings,
+                discord_settings.clone(),
+                discord_webhook.clone(),
+            ) {
+                Ok(notifier) => notifier,
+                Err(err) => {
+                    logger.warn(
+                        "discord",
+                        format!("Saved proxy settings invalid for Discord ({err}); falling back to system proxy"),
+                    );
+                    DiscordNotifier::new(
+                        app.handle().clone(),
+                        logger.clone(),
+                        &crate::wfm::models::ProxySettings::default(),
+                        discord_settings,
+                        discord_webhook,
+                    )
+                    .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?
+                }
+            };
             let items_cache = storage::load_items_cache(&data_dir).unwrap_or(None);
             let favorites = storage::load_favorites(&data_dir).unwrap_or_default();
 
             app.manage(AppState::new(
                 http,
                 ws,
+                discord,
                 logger,
                 data_dir,
                 items_cache,
@@ -97,6 +125,9 @@ pub fn run() {
             commands::reconnect_ws,
             commands::get_proxy_settings,
             commands::set_proxy_settings,
+            commands::get_discord_settings,
+            commands::save_discord_settings,
+            commands::test_discord_webhook,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Warframe Market Helper");

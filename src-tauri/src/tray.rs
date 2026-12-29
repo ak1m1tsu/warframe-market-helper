@@ -115,6 +115,9 @@ pub fn setup_tray(app: &App) -> Result<(), AppError> {
                         if let Some(state) = handle.try_state::<AppState>() {
                             if state.token.read().await.is_some() {
                                 *state.status.write().await = target;
+                                if target == UserStatus::Invisible {
+                                    state.discord.on_status_changed_to_invisible().await;
+                                }
                                 state.logger.info(
                                     "tray",
                                     format!("Status changed via tray to {}", target.as_str()),
@@ -133,6 +136,7 @@ pub fn setup_tray(app: &App) -> Result<(), AppError> {
                     }
                     tauri::async_runtime::spawn(async move {
                         if let Some(state) = handle.try_state::<AppState>() {
+                            state.discord.on_ws_intentional_disconnect().await;
                             state.ws.shutdown().await;
                         }
                         handle.exit(0);

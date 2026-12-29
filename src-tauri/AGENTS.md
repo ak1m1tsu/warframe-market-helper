@@ -2,9 +2,10 @@
 
 ## File Map
 - `src/lib.rs`: Tauri setup, `AppState` init, close-to-tray hook, `invoke_handler` command registration.
-- `src/commands.rs`: All 25 IPC commands (auth, status, items, favorites, orders CRUD, image cache, UI settings, logs, WS reconnect, proxy settings).
-- `src/state.rs`: `AppState` (`http`, `ws`, `logger`, `data_dir`, `items_cache`, `favorites`, `proxy_settings`, `session`, `is_exiting`).
-- `src/storage.rs`: Persistence in `app_data_dir()` (`device_id.txt`, `items_cache.json` [24h TTL], `favorites.json`, `ui_settings.json`, `proxy_settings.json`, `image_cache/`) + Windows Credential Manager (`keyring` service `warframe-market-helper`, user `wfm-jwt`).
+- `src/commands.rs`: All 28 IPC commands (auth, status, items, favorites, orders CRUD, image cache, UI settings, logs, WS reconnect, proxy settings, Discord webhook settings/test).
+- `src/discord.rs`: `DiscordNotifier` (webhook URL/mention validation, redaction, rich embed builders, proxy-aware HTTP client with `429` retry, background queue, debounced WS outage/recovery alerts, deduplicated auth-expired alert).
+- `src/state.rs`: `AppState` (`http`, `ws`, `discord`, `logger`, `data_dir`, `items_cache`, `favorites`, `my_orders`, `proxy_settings`, `session`, `is_exiting`).
+- `src/storage.rs`: Persistence in `app_data_dir()` (`device_id.txt`, `items_cache.json` [24h TTL], `favorites.json`, `ui_settings.json`, `proxy_settings.json`, `discord_settings.json`, `image_cache/`) + Windows Credential Manager (`keyring` service `warframe-market-helper`, users `wfm-jwt` and `discord-webhook-url`).
 - `src/logger.rs`: 500-entry ring buffer `AppLogger` emitting `wfm:app-log`.
 - `src/tray.rs`: System tray icon and status/quit menu.
 - `src/error.rs`: `AppError` enum serialized as `{ code, message }`.
