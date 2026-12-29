@@ -43,7 +43,7 @@ describe("OrderFormModal", () => {
     expect(screen.queryByLabelText("Per Trade")).toBeNull();
     expect(screen.getByRole("button", { name: "Create Sell Order" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /Bulk Sell/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Bulk Sell" }));
 
     const perTradeInput = screen.getByLabelText("Per Trade") as HTMLInputElement;
     const qtyInput = screen.getByLabelText("Total Qty") as HTMLInputElement;
@@ -67,7 +67,7 @@ describe("OrderFormModal", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /Bulk Buy/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Bulk Buy" }));
     fireEvent.click(screen.getByRole("button", { name: /Rhino Prime Set/i }));
 
     expect(
@@ -112,7 +112,7 @@ describe("OrderFormModal", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /Bulk Sell/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Bulk Sell" }));
     fireEvent.click(screen.getByRole("button", { name: /Ayatan Amber Star/i }));
     expect(
       screen.queryByText(/not marked as bulk-tradable in the catalog/i),
@@ -162,7 +162,7 @@ describe("OrderFormModal", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: /Bulk Sell/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Bulk Sell" }));
     fireEvent.click(screen.getByRole("button", { name: /Ayatan Amber Star/i }));
     fireEvent.click(screen.getByRole("button", { name: "Sell" }));
 

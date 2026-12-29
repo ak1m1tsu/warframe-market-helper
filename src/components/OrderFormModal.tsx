@@ -269,32 +269,26 @@ export function OrderFormModal({
                 onClick={() => handleModeChange("bulk_sell")}
                 aria-pressed={mode === "bulk_sell"}
                 style={{ borderRadius: "var(--ui-radius)" }}
-                className={`flex items-center justify-center gap-1.5 border px-3 py-2 text-xs font-semibold transition-colors ${
+                className={`border px-3 py-2 text-xs font-semibold transition-colors ${
                   mode === "bulk_sell"
                     ? "border-gold/70 bg-cyan/15 text-cyan"
                     : "border-border bg-canvas text-muted hover:text-foreground"
                 }`}
               >
-                <span>Bulk Sell</span>
-                <span className="rounded bg-gold/20 px-1 py-0.5 text-[10px] font-bold uppercase text-gold">
-                  Bulk
-                </span>
+                Bulk Sell
               </button>
               <button
                 type="button"
                 onClick={() => handleModeChange("bulk_buy")}
                 aria-pressed={mode === "bulk_buy"}
                 style={{ borderRadius: "var(--ui-radius)" }}
-                className={`flex items-center justify-center gap-1.5 border px-3 py-2 text-xs font-semibold transition-colors ${
+                className={`border px-3 py-2 text-xs font-semibold transition-colors ${
                   mode === "bulk_buy"
                     ? "border-gold/70 bg-ingame/15 text-[#86efac]"
                     : "border-border bg-canvas text-muted hover:text-foreground"
                 }`}
               >
-                <span>Bulk Buy</span>
-                <span className="rounded bg-gold/20 px-1 py-0.5 text-[10px] font-bold uppercase text-gold">
-                  Bulk
-                </span>
+                Bulk Buy
               </button>
             </div>
           </div>
