@@ -65,6 +65,58 @@ pub struct RivenMarketClient {
     limiter: Arc<RateLimiter>,
 }
 
+pub fn build_showrivens_url(query: &RmRivenQuery) -> Result<Url, AppError> {
+    let mut url = Url::parse(RIVEN_MARKET_SHOWRIVENS_URL)
+        .map_err(|e| AppError::Internal(format!("Invalid riven.market URL: {e}")))?;
+
+    let limit = if query.limit == 0 { 100 } else { query.limit };
+    let weapon_param = query
+        .weapon
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.replace(' ', "_"))
+        .unwrap_or_else(|| "Any".to_string());
+    let stats_param = if query.stats.is_empty() {
+        "Any".to_string()
+    } else {
+        query.stats.join(",")
+    };
+    let neg_param = if let Some(neg) = query.negative_stat.as_deref().filter(|s| !s.is_empty()) {
+        neg.to_string()
+    } else if query.must_have_negative {
+        "Any".to_string()
+    } else {
+        "all".to_string()
+    };
+    let price_param = query.max_price.map(|p| p.min(99999)).unwrap_or(99999).to_string();
+    let rerolls_param = query
+        .max_rerolls
+        .map(|r| r.to_string())
+        .unwrap_or_else(|| "-1".to_string());
+
+    url.query_pairs_mut()
+        .append_pair("baseurl", "Lw==")
+        .append_pair("platform", "PC")
+        .append_pair("limit", &limit.to_string())
+        .append_pair("recency", "-1")
+        .append_pair("veiled", "false")
+        .append_pair("onlinefirst", "true")
+        .append_pair("polarity", "all")
+        .append_pair("rank", "all")
+        .append_pair("mastery", "16")
+        .append_pair("weapon", &weapon_param)
+        .append_pair("stats", &stats_param)
+        .append_pair("neg", &neg_param)
+        .append_pair("price", &price_param)
+        .append_pair("rerolls", &rerolls_param)
+        .append_pair("sort", "time")
+        .append_pair("direction", "DESC")
+        .append_pair("page", "1");
+
+    Ok(url)
+}
+
 impl RivenMarketClient {
     pub fn new() -> Result<Self, AppError> {
         Self::new_with_proxy(&ProxySettings::default())
@@ -101,54 +153,7 @@ impl RivenMarketClient {
         weapons: &[RivenWeapon],
         attrs: &[RivenAttributeMeta],
     ) -> Result<Vec<RivenListing>, AppError> {
-        let mut url = Url::parse(RIVEN_MARKET_SHOWRIVENS_URL)
-            .map_err(|e| AppError::Internal(format!("Invalid riven.market URL: {e}")))?;
-
-        let limit = if query.limit == 0 { 100 } else { query.limit };
-        let weapon_param = query.weapon.as_deref().unwrap_or("");
-        let stats_param = if query.stats.is_empty() {
-            "ANY".to_string()
-        } else {
-            query.stats.join(",")
-        };
-        let neg_param = if let Some(neg) = query.negative_stat.as_deref().filter(|s| !s.is_empty()) {
-            neg.to_string()
-        } else if query.must_have_negative {
-            "ANY".to_string()
-        } else {
-            "all".to_string()
-        };
-        let price_param = match (query.min_price, query.max_price) {
-            (Some(min), Some(max)) => format!("{min}-{max}"),
-            (Some(min), None) => format!("{min}-999999"),
-            (None, Some(max)) => format!("0-{max}"),
-            (None, None) => "999999".to_string(),
-        };
-        let rerolls_param = match (query.min_rerolls, query.max_rerolls) {
-            (Some(min), Some(max)) => format!("{min}-{max}"),
-            (Some(min), None) => format!("{min}-999999"),
-            (None, Some(max)) => format!("0-{max}"),
-            (None, None) => "999999".to_string(),
-        };
-
-        url.query_pairs_mut()
-            .append_pair("baseurl", "Lw==")
-            .append_pair("platform", "PC")
-            .append_pair("limit", &limit.to_string())
-            .append_pair("recency", "-1")
-            .append_pair("veiled", "false")
-            .append_pair("onlinefirst", "true")
-            .append_pair("polarity", "all")
-            .append_pair("rank", "all")
-            .append_pair("mastery", "16")
-            .append_pair("weapon", weapon_param)
-            .append_pair("stats", &stats_param)
-            .append_pair("neg", &neg_param)
-            .append_pair("price", &price_param)
-            .append_pair("rerolls", &rerolls_param)
-            .append_pair("sort", "time")
-            .append_pair("direction", "DESC")
-            .append_pair("page", "1");
+        let url = build_showrivens_url(query)?;
 
         self.limiter.acquire().await;
         let resp = self.http_client().get(url).send().await?;
@@ -372,7 +377,7 @@ pub fn parse_showrivens_html(
         let listing_url = if !weapon_name.is_empty() {
             format!(
                 "https://riven.market/list/PC/{}",
-                percent_encode_path_segment(&weapon_name)
+                percent_encode_path_segment(&weapon_name.replace(' ', "_"))
             )
         } else {
             format!(
@@ -563,7 +568,60 @@ mod tests {
         assert_eq!(second.attributes.len(), 2);
         assert_eq!(
             second.listing_url,
-            "https://riven.market/list/PC/Silva%20%26%20Aegis"
+            "https://riven.market/list/PC/Silva_%26_Aegis"
         );
+    }
+
+    #[test]
+    fn builds_showrivens_url_with_valid_defaults_and_filters() {
+        let default_url = build_showrivens_url(&RmRivenQuery::default()).unwrap();
+        let params: std::collections::HashMap<String, String> = default_url
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        assert_eq!(params.get("weapon").map(String::as_str), Some("Any"));
+        assert_eq!(params.get("stats").map(String::as_str), Some("Any"));
+        assert_eq!(params.get("neg").map(String::as_str), Some("all"));
+        assert_eq!(params.get("price").map(String::as_str), Some("99999"));
+        assert_eq!(params.get("rerolls").map(String::as_str), Some("-1"));
+        assert_eq!(params.get("limit").map(String::as_str), Some("100"));
+
+        let filtered_url = build_showrivens_url(&RmRivenQuery {
+            weapon: Some("Arca Plasmor".into()),
+            stats: vec!["CritChance".into(), "Multi".into()],
+            negative_stat: None,
+            must_have_negative: true,
+            min_price: Some(100),
+            max_price: Some(500),
+            min_rerolls: Some(2),
+            max_rerolls: Some(10),
+            limit: 50,
+        })
+        .unwrap();
+        let fparams: std::collections::HashMap<String, String> = filtered_url
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        assert_eq!(fparams.get("weapon").map(String::as_str), Some("Arca_Plasmor"));
+        assert_eq!(
+            fparams.get("stats").map(String::as_str),
+            Some("CritChance,Multi")
+        );
+        assert_eq!(fparams.get("neg").map(String::as_str), Some("Any"));
+        assert_eq!(fparams.get("price").map(String::as_str), Some("500"));
+        assert_eq!(fparams.get("rerolls").map(String::as_str), Some("10"));
+        assert_eq!(fparams.get("limit").map(String::as_str), Some("50"));
+
+        // Price over 99999 is capped
+        let high_price_url = build_showrivens_url(&RmRivenQuery {
+            max_price: Some(250_000),
+            ..Default::default()
+        })
+        .unwrap();
+        let hparams: std::collections::HashMap<String, String> = high_price_url
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        assert_eq!(hparams.get("price").map(String::as_str), Some("99999"));
     }
 }

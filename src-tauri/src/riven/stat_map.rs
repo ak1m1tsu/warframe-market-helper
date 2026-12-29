@@ -69,8 +69,11 @@ pub fn weapon_name_to_slug(
         return (String::new(), String::new(), None);
     }
 
+    let spaced = trimmed.replace('_', " ");
     if let Some(w) = weapons.iter().find(|w| {
-        w.name.eq_ignore_ascii_case(trimmed) || w.slug.eq_ignore_ascii_case(trimmed)
+        w.name.eq_ignore_ascii_case(trimmed)
+            || w.name.eq_ignore_ascii_case(&spaced)
+            || w.slug.eq_ignore_ascii_case(trimmed)
     }) {
         return (w.slug.clone(), w.name.clone(), w.thumb.clone());
     }
@@ -171,6 +174,22 @@ mod tests {
         assert_eq!(
             weapon_name_to_slug("Sword & Shield", &weapons),
             ("sword_and_shield".to_string(), "Sword & Shield".to_string(), None)
+        );
+
+        let ack_weapons = vec![RivenWeapon {
+            id: "2".to_string(),
+            slug: "ack_and_brunt".to_string(),
+            name: "Ack & Brunt".to_string(),
+            group: None,
+            riven_type: Some("melee".to_string()),
+            disposition: Some(1.1),
+            req_mastery_rank: None,
+            icon: None,
+            thumb: None,
+        }];
+        assert_eq!(
+            weapon_name_to_slug("Ack_&_Brunt", &ack_weapons),
+            ("ack_and_brunt".to_string(), "Ack & Brunt".to_string(), None)
         );
     }
 }
