@@ -20,15 +20,15 @@ pub struct ApiEnvelope<T> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ItemI18nEntry {
     pub name: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thumb: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ItemI18n {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub en: Option<ItemI18nEntry>,
 }
 
@@ -39,17 +39,17 @@ pub struct ItemShort {
     pub slug: String,
     #[serde(default)]
     pub tags: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_rank: Option<u8>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtypes: Option<Vec<String>>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_amber_stars: Option<u8>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_cyan_stars: Option<u8>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bulk_tradable: Option<bool>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vaulted: Option<bool>,
     #[serde(default)]
     pub i18n: ItemI18n,
@@ -96,7 +96,7 @@ pub struct UserShort {
     pub id: String,
     pub ingame_name: String,
     pub slug: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
     #[serde(default)]
     pub reputation: i32,
@@ -104,11 +104,11 @@ pub struct UserShort {
     pub platform: String,
     #[serde(default = "default_true")]
     pub crossplay: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
     #[serde(default)]
     pub status: UserStatus,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen: Option<String>,
 }
 
@@ -118,17 +118,17 @@ pub struct UserPrivate {
     pub id: String,
     pub ingame_name: String,
     pub slug: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
     #[serde(default)]
     pub reputation: i32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mastery_level: Option<u32>,
     #[serde(default = "default_platform")]
     pub platform: String,
     #[serde(default = "default_true")]
     pub crossplay: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
     #[serde(default)]
     pub status: UserStatus,
@@ -142,23 +142,23 @@ pub struct Order {
     pub order_type: OrderType,
     pub platinum: u32,
     pub quantity: u32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub per_trade: Option<u32>,
     #[serde(default = "default_true")]
     pub visible: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rank: Option<u8>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub charges: Option<u8>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtype: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub amber_stars: Option<u8>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cyan_stars: Option<u8>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_at: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
     pub item_id: String,
 }
@@ -226,11 +226,11 @@ pub struct CloseOrderRequest {
 #[serde(rename_all = "camelCase")]
 pub struct Transaction {
     pub id: String,
-    #[serde(rename = "type", default)]
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
     pub order_type: Option<OrderType>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platinum: Option<u32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quantity: Option<u32>,
 }
 
@@ -260,8 +260,35 @@ pub struct AuthSessionInfo {
 #[serde(rename_all = "camelCase")]
 pub struct MarketCheckResult {
     pub competitors: Vec<OrderWithUser>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub match_price: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beat_price: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageCacheStats {
+    pub file_count: u64,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProxyMode {
+    #[default]
+    System,
+    Custom,
+    Direct,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxySettings {
+    #[serde(default)]
+    pub mode: ProxyMode,
+    #[serde(default)]
+    pub url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -277,4 +304,54 @@ pub struct ItemsResponse {
 pub struct ItemsCache {
     pub fetched_at_unix: i64,
     pub items: Vec<ItemShort>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn none_optional_fields_are_omitted_from_json() {
+        let order = Order {
+            id: "o1".to_string(),
+            order_type: OrderType::Sell,
+            platinum: 50,
+            quantity: 1,
+            per_trade: None,
+            visible: true,
+            rank: None,
+            charges: None,
+            subtype: None,
+            amber_stars: None,
+            cyan_stars: None,
+            created_at: None,
+            updated_at: None,
+            item_id: "i1".to_string(),
+        };
+        let order_json = serde_json::to_value(&order).unwrap();
+        let obj = order_json.as_object().unwrap();
+        assert!(!obj.contains_key("rank"));
+        assert!(!obj.contains_key("subtype"));
+        assert!(!obj.contains_key("amberStars"));
+        assert!(!obj.contains_key("cyanStars"));
+
+        let item = ItemShort {
+            id: "i1".to_string(),
+            slug: "nikana_prime_set".to_string(),
+            tags: vec![],
+            max_rank: None,
+            subtypes: None,
+            max_amber_stars: None,
+            max_cyan_stars: None,
+            bulk_tradable: None,
+            vaulted: None,
+            i18n: ItemI18n::default(),
+        };
+        let item_json = serde_json::to_value(&item).unwrap();
+        let item_obj = item_json.as_object().unwrap();
+        assert!(!item_obj.contains_key("maxRank"));
+        assert!(!item_obj.contains_key("subtypes"));
+        assert!(!item_obj.contains_key("maxAmberStars"));
+        assert!(!item_obj.contains_key("maxCyanStars"));
+    }
 }

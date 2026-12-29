@@ -1,10 +1,10 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
 
 use crate::error::AppError;
-use crate::wfm::models::ItemsCache;
+use crate::wfm::models::{ImageCacheStats, ItemsCache, ProxySettings};
 
 const KEYRING_SERVICE: &str = "warframe-market-helper";
 const KEYRING_USERNAME: &str = "wfm-jwt";
@@ -12,6 +12,9 @@ const KEYRING_USERNAME: &str = "wfm-jwt";
 const DEVICE_ID_FILE: &str = "device_id.txt";
 const ITEMS_CACHE_FILE: &str = "items_cache.json";
 const FAVORITES_FILE: &str = "favorites.json";
+const UI_SETTINGS_FILE: &str = "ui_settings.json";
+const PROXY_SETTINGS_FILE: &str = "proxy_settings.json";
+const IMAGE_CACHE_DIR: &str = "image_cache";
 
 pub const ITEMS_CACHE_TTL_SECS: i64 = 86_400;
 
@@ -110,6 +113,156 @@ pub fn save_favorites(data_dir: &Path, favorites: &[String]) -> Result<(), AppEr
         .map_err(|e| AppError::Storage(format!("Failed to write favorites: {e}")))
 }
 
+pub fn load_ui_settings(data_dir: &Path) -> Result<Option<String>, AppError> {
+    let path = data_dir.join(UI_SETTINGS_FILE);
+    if !path.exists() {
+        return Ok(None);
+    }
+    let content = fs::read_to_string(&path)
+        .map_err(|e| AppError::Storage(format!("Failed to read UI settings: {e}")))?;
+    Ok(Some(content))
+}
+
+pub fn save_ui_settings(data_dir: &Path, json: &str) -> Result<(), AppError> {
+    ensure_dir(data_dir)?;
+    let path = data_dir.join(UI_SETTINGS_FILE);
+    fs::write(&path, json)
+        .map_err(|e| AppError::Storage(format!("Failed to write UI settings: {e}")))
+}
+
+pub fn load_proxy_settings(data_dir: &Path) -> Result<ProxySettings, AppError> {
+    let path = data_dir.join(PROXY_SETTINGS_FILE);
+    if !path.exists() {
+        return Ok(ProxySettings::default());
+    }
+    let content = fs::read_to_string(&path)
+        .map_err(|e| AppError::Storage(format!("Failed to read proxy settings: {e}")))?;
+    let settings: ProxySettings = serde_json::from_str(&content)?;
+    Ok(settings)
+}
+
+pub fn save_proxy_settings(data_dir: &Path, settings: &ProxySettings) -> Result<(), AppError> {
+    ensure_dir(data_dir)?;
+    let path = data_dir.join(PROXY_SETTINGS_FILE);
+    let content = serde_json::to_string_pretty(settings)?;
+    fs::write(&path, content)
+        .map_err(|e| AppError::Storage(format!("Failed to write proxy settings: {e}")))
+}
+
+fn fnv1a_64(bytes: &[u8], seed: u64) -> u64 {
+    let mut hash = seed;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn safe_image_extension(asset_path: &str) -> &'static str {
+    let without_query = asset_path.split('?').next().unwrap_or(asset_path);
+    let ext = Path::new(without_query)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("webp") => "webp",
+        Some("png") => "png",
+        Some("jpg") => "jpg",
+        Some("jpeg") => "jpeg",
+        Some("gif") => "gif",
+        _ => "bin",
+    }
+}
+
+pub fn image_cache_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join(IMAGE_CACHE_DIR)
+}
+
+pub fn image_cache_path(data_dir: &Path, asset_path: &str) -> PathBuf {
+    let bytes = asset_path.as_bytes();
+    let h1 = fnv1a_64(bytes, 0xcbf29ce484222325);
+    let h2 = fnv1a_64(bytes, 0x84222325cbf29ce4);
+    let ext = safe_image_extension(asset_path);
+    image_cache_dir(data_dir).join(format!("{h1:016x}{h2:016x}.{ext}"))
+}
+
+pub fn read_cached_image(data_dir: &Path, asset_path: &str) -> Result<Option<Vec<u8>>, AppError> {
+    let path = image_cache_path(data_dir, asset_path);
+    if !path.exists() {
+        return Ok(None);
+    }
+    let bytes = fs::read(&path)
+        .map_err(|e| AppError::Storage(format!("Failed to read cached image: {e}")))?;
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(bytes))
+}
+
+pub fn write_cached_image(data_dir: &Path, asset_path: &str, bytes: &[u8]) -> Result<(), AppError> {
+    let dir = image_cache_dir(data_dir);
+    ensure_dir(&dir)?;
+    let target = image_cache_path(data_dir, asset_path);
+    let tmp = dir.join(format!(".tmp_{}_{}", Uuid::new_v4(), safe_image_extension(asset_path)));
+    fs::write(&tmp, bytes)
+        .map_err(|e| AppError::Storage(format!("Failed to write temp image: {e}")))?;
+    if let Err(e) = fs::rename(&tmp, &target) {
+        let _ = fs::remove_file(&tmp);
+        return Err(AppError::Storage(format!("Failed to finalize cached image: {e}")));
+    }
+    Ok(())
+}
+
+pub fn get_image_cache_stats(data_dir: &Path) -> Result<ImageCacheStats, AppError> {
+    let dir = image_cache_dir(data_dir);
+    if !dir.exists() {
+        return Ok(ImageCacheStats {
+            file_count: 0,
+            total_bytes: 0,
+        });
+    }
+    let mut file_count = 0u64;
+    let mut total_bytes = 0u64;
+    for entry in fs::read_dir(&dir)
+        .map_err(|e| AppError::Storage(format!("Failed to read image cache directory: {e}")))?
+    {
+        let entry = entry
+            .map_err(|e| AppError::Storage(format!("Failed to read image cache entry: {e}")))?;
+        let meta = entry
+            .metadata()
+            .map_err(|e| AppError::Storage(format!("Failed to stat cached image: {e}")))?;
+        if meta.is_file() {
+            file_count += 1;
+            total_bytes += meta.len();
+        }
+    }
+    Ok(ImageCacheStats {
+        file_count,
+        total_bytes,
+    })
+}
+
+pub fn clear_image_cache(data_dir: &Path) -> Result<ImageCacheStats, AppError> {
+    let dir = image_cache_dir(data_dir);
+    if dir.exists() {
+        for entry in fs::read_dir(&dir)
+            .map_err(|e| AppError::Storage(format!("Failed to read image cache directory: {e}")))?
+        {
+            let entry = entry
+                .map_err(|e| AppError::Storage(format!("Failed to read image cache entry: {e}")))?;
+            let path = entry.path();
+            if path.is_file() {
+                fs::remove_file(&path)
+                    .map_err(|e| AppError::Storage(format!("Failed to remove cached image: {e}")))?;
+            }
+        }
+    }
+    Ok(ImageCacheStats {
+        file_count: 0,
+        total_bytes: 0,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,5 +347,56 @@ mod tests {
         save_favorites(dir.path(), &favs).unwrap();
         let loaded = load_favorites(dir.path()).unwrap();
         assert_eq!(loaded, favs);
+    }
+
+    #[test]
+    fn ui_settings_round_trip() {
+        let dir = TempDir::new("ui_settings");
+        assert!(load_ui_settings(dir.path()).unwrap().is_none());
+
+        let json = r#"{"version":1,"scale":1.2}"#;
+        save_ui_settings(dir.path(), json).unwrap();
+        assert_eq!(load_ui_settings(dir.path()).unwrap().as_deref(), Some(json));
+    }
+
+    #[test]
+    fn proxy_settings_round_trip() {
+        use crate::wfm::models::ProxyMode;
+
+        let dir = TempDir::new("proxy_settings");
+        let default_loaded = load_proxy_settings(dir.path()).unwrap();
+        assert_eq!(default_loaded, ProxySettings::default());
+
+        let custom = ProxySettings {
+            mode: ProxyMode::Custom,
+            url: "http://127.0.0.1:7890".to_string(),
+        };
+        save_proxy_settings(dir.path(), &custom).unwrap();
+        let loaded = load_proxy_settings(dir.path()).unwrap();
+        assert_eq!(loaded, custom);
+    }
+
+    #[test]
+    fn image_cache_write_read_stats_and_clear() {
+        let dir = TempDir::new("image_cache");
+        let asset = "items/images/en/thumbs/test.webp";
+        assert!(read_cached_image(dir.path(), asset).unwrap().is_none());
+
+        let initial = get_image_cache_stats(dir.path()).unwrap();
+        assert_eq!(initial.file_count, 0);
+        assert_eq!(initial.total_bytes, 0);
+
+        let payload = b"fake-webp-bytes".to_vec();
+        write_cached_image(dir.path(), asset, &payload).unwrap();
+        assert_eq!(read_cached_image(dir.path(), asset).unwrap(), Some(payload.clone()));
+
+        let stats = get_image_cache_stats(dir.path()).unwrap();
+        assert_eq!(stats.file_count, 1);
+        assert_eq!(stats.total_bytes, payload.len() as u64);
+
+        let cleared = clear_image_cache(dir.path()).unwrap();
+        assert_eq!(cleared.file_count, 0);
+        assert_eq!(cleared.total_bytes, 0);
+        assert!(read_cached_image(dir.path(), asset).unwrap().is_none());
     }
 }

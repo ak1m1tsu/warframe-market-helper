@@ -4,21 +4,56 @@ use std::time::Duration;
 use reqwest::header::{
     HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, SET_COOKIE, USER_AGENT as HDR_UA,
 };
-use reqwest::{Client, Method, Response, StatusCode};
+use reqwest::{Client, Method, Proxy, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+use tokio::sync::Semaphore;
 
 use crate::error::AppError;
 use crate::wfm::models::{
     ApiEnvelope, CloseOrderRequest, CreateOrderRequest, ItemShort, MarketCheckResult, Order,
-    OrderType, OrderWithUser, Transaction, UpdateOrderRequest, UserPrivate, UserStatus,
+    OrderType, OrderWithUser, ProxyMode, ProxySettings, Transaction, UpdateOrderRequest,
+    UserPrivate, UserStatus,
 };
 use crate::wfm::rate_limit::RateLimiter;
+use crate::wfm::ws::validate_and_normalize_proxy_url;
 
 pub const WFM_API_BASE: &str = "https://api.warframe.market";
+pub const WFM_ASSETS_BASE: &str = "https://warframe.market/static/assets/";
 pub const USER_AGENT: &str = "WarframeMarketHelper/0.1.0 (+local-desktop-app)";
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+const ASSET_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_ASSET_BYTES: usize = 5 * 1024 * 1024;
+const MAX_CONCURRENT_ASSETS: usize = 6;
+
+/// Normalize a WFM static asset path or full WFM static URL.
+/// Rejects external URLs, path traversal (`..`), backslashes, and control characters.
+pub fn normalize_asset_path(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let stripped = if let Some(rest) = trimmed.strip_prefix(WFM_ASSETS_BASE) {
+        rest
+    } else if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        return None;
+    } else {
+        trimmed
+    };
+
+    let rel = stripped.trim_start_matches('/');
+    if rel.is_empty()
+        || rel.contains("..")
+        || rel.contains('\\')
+        || rel.chars().any(|c| c.is_control())
+    {
+        return None;
+    }
+
+    Some(rel.to_string())
+}
 
 /// Trim whitespace and strip a leading `Bearer ` or `JWT ` prefix (case-insensitive).
 pub fn normalize_token(raw: &str) -> String {
@@ -98,29 +133,142 @@ struct SigninRequestBody<'a> {
     device_id: &'a str,
 }
 
+struct HttpClients {
+    client: Client,
+    asset_client: Client,
+}
+
+fn build_http_clients(proxy: &ProxySettings) -> Result<HttpClients, AppError> {
+    let mut api_builder = Client::builder()
+        .default_headers(default_headers()?)
+        .timeout(REQUEST_TIMEOUT);
+
+    let mut asset_headers = HeaderMap::new();
+    asset_headers.insert(HDR_UA, HeaderValue::from_static(USER_AGENT));
+    asset_headers.insert(
+        ACCEPT,
+        HeaderValue::from_static("image/webp,image/png,image/*;q=0.8"),
+    );
+    let mut asset_builder = Client::builder()
+        .default_headers(asset_headers)
+        .timeout(ASSET_TIMEOUT);
+
+    match proxy.mode {
+        ProxyMode::System => {}
+        ProxyMode::Direct => {
+            api_builder = api_builder.no_proxy();
+            asset_builder = asset_builder.no_proxy();
+        }
+        ProxyMode::Custom => {
+            let (normalized, _redacted) = validate_and_normalize_proxy_url(&proxy.url)
+                .map_err(AppError::Validation)?;
+            let api_proxy = Proxy::all(&normalized)
+                .map_err(|e| AppError::Validation(format!("Invalid proxy URL: {e}")))?;
+            let asset_proxy = Proxy::all(&normalized)
+                .map_err(|e| AppError::Validation(format!("Invalid proxy URL: {e}")))?;
+            api_builder = api_builder.proxy(api_proxy);
+            asset_builder = asset_builder.proxy(asset_proxy);
+        }
+    }
+
+    Ok(HttpClients {
+        client: api_builder.build()?,
+        asset_client: asset_builder.build()?,
+    })
+}
+
 #[derive(Clone)]
 pub struct WfmHttpClient {
-    client: Client,
+    clients: Arc<std::sync::RwLock<HttpClients>>,
+    asset_semaphore: Arc<Semaphore>,
     limiter: Arc<RateLimiter>,
     base_url: String,
 }
 
 impl WfmHttpClient {
     pub fn new() -> Result<Self, AppError> {
-        Self::with_rate_limiter(Arc::new(RateLimiter::default()))
+        Self::new_with_proxy(&ProxySettings::default())
+    }
+
+    pub fn new_with_proxy(proxy: &ProxySettings) -> Result<Self, AppError> {
+        Self::with_rate_limiter_and_proxy(Arc::new(RateLimiter::default()), proxy)
     }
 
     pub fn with_rate_limiter(limiter: Arc<RateLimiter>) -> Result<Self, AppError> {
-        let client = Client::builder()
-            .default_headers(default_headers()?)
-            .timeout(REQUEST_TIMEOUT)
-            .build()?;
+        Self::with_rate_limiter_and_proxy(limiter, &ProxySettings::default())
+    }
 
+    pub fn with_rate_limiter_and_proxy(
+        limiter: Arc<RateLimiter>,
+        proxy: &ProxySettings,
+    ) -> Result<Self, AppError> {
+        let clients = build_http_clients(proxy)?;
         Ok(Self {
-            client,
+            clients: Arc::new(std::sync::RwLock::new(clients)),
+            asset_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_ASSETS)),
             limiter,
             base_url: WFM_API_BASE.to_string(),
         })
+    }
+
+    pub fn apply_proxy(&self, proxy: &ProxySettings) -> Result<(), AppError> {
+        let next = build_http_clients(proxy)?;
+        let mut guard = self
+            .clients
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = next;
+        Ok(())
+    }
+
+    fn api_client(&self) -> Client {
+        self.clients
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .client
+            .clone()
+    }
+
+    fn asset_client(&self) -> Client {
+        self.clients
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .asset_client
+            .clone()
+    }
+
+    pub async fn fetch_asset_bytes(&self, rel_path: &str) -> Result<Vec<u8>, AppError> {
+        let normalized = normalize_asset_path(rel_path)
+            .ok_or_else(|| AppError::Validation("Invalid asset path".to_string()))?;
+        let _permit = self
+            .asset_semaphore
+            .acquire()
+            .await
+            .map_err(|_| AppError::Storage("Asset downloader closed".to_string()))?;
+
+        let url = format!("{WFM_ASSETS_BASE}{normalized}");
+        let resp = self.asset_client().get(url).send().await?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(AppError::Api {
+                status: status.as_u16(),
+                message: format!("Asset request failed with HTTP {}", status.as_u16()),
+            });
+        }
+        let bytes = resp.bytes().await?;
+        if bytes.is_empty() {
+            return Err(AppError::Api {
+                status: 404,
+                message: "Asset response was empty".to_string(),
+            });
+        }
+        if bytes.len() > MAX_ASSET_BYTES {
+            return Err(AppError::Api {
+                status: 413,
+                message: "Asset exceeded size limit".to_string(),
+            });
+        }
+        Ok(bytes.to_vec())
     }
 
     fn url(&self, path: &str) -> String {
@@ -146,7 +294,7 @@ impl WfmHttpClient {
 
     async fn get_public_envelope<T: DeserializeOwned>(&self, path: &str) -> Result<T, AppError> {
         self.limiter.acquire().await;
-        let resp = self.client.get(self.url(path)).send().await?;
+        let resp = self.api_client().get(self.url(path)).send().await?;
         let body = self.check_response(resp, false).await?;
         let envelope: ApiEnvelope<T> = serde_json::from_str(&body)?;
         Ok(envelope.data)
@@ -170,7 +318,7 @@ impl WfmHttpClient {
 
         self.limiter.acquire().await;
         let mut req = self
-            .client
+            .api_client()
             .request(method, self.url(path))
             .header(AUTHORIZATION, header_val);
         if let Some(body) = json_body {
@@ -211,7 +359,7 @@ impl WfmHttpClient {
         };
 
         let resp = self
-            .client
+            .api_client()
             .post(self.url("/v1/auth/signin"))
             .header(AUTHORIZATION, HeaderValue::from_static("JWT"))
             .json(&payload)
@@ -418,6 +566,26 @@ mod tests {
     }
 
     #[test]
+    fn normalize_asset_path_variants() {
+        assert_eq!(
+            normalize_asset_path("items/images/en/thumbs/a.webp").as_deref(),
+            Some("items/images/en/thumbs/a.webp")
+        );
+        assert_eq!(
+            normalize_asset_path("/items/images/en/a.png").as_deref(),
+            Some("items/images/en/a.png")
+        );
+        assert_eq!(
+            normalize_asset_path("https://warframe.market/static/assets/items/images/en/a.png").as_deref(),
+            Some("items/images/en/a.png")
+        );
+        assert!(normalize_asset_path("../secret").is_none());
+        assert!(normalize_asset_path("items\\a.png").is_none());
+        assert!(normalize_asset_path("https://evil.example/a.png").is_none());
+        assert!(normalize_asset_path("   ").is_none());
+    }
+
+    #[test]
     fn deserialize_v2_items_envelope() {
         let json = r#"{
             "apiVersion": "0.18.0",
@@ -595,6 +763,43 @@ mod tests {
         assert_eq!(prices, vec![80, 70, 50, 30, 20]);
         assert_eq!(res.match_price, Some(80));
         assert_eq!(res.beat_price, Some(81));
+    }
+
+    #[test]
+    fn http_client_builds_for_system_direct_and_custom_proxies() {
+        let client = WfmHttpClient::new_with_proxy(&ProxySettings {
+            mode: ProxyMode::System,
+            url: String::new(),
+        })
+        .expect("system proxy client");
+
+        client
+            .apply_proxy(&ProxySettings {
+                mode: ProxyMode::Direct,
+                url: String::new(),
+            })
+            .expect("direct client");
+
+        client
+            .apply_proxy(&ProxySettings {
+                mode: ProxyMode::Custom,
+                url: "127.0.0.1:7890".to_string(),
+            })
+            .expect("custom proxy client");
+
+        assert!(client
+            .apply_proxy(&ProxySettings {
+                mode: ProxyMode::Custom,
+                url: "socks5://127.0.0.1:1080".to_string(),
+            })
+            .is_err());
+
+        assert!(client
+            .apply_proxy(&ProxySettings {
+                mode: ProxyMode::Custom,
+                url: "   ".to_string(),
+            })
+            .is_err());
     }
 
     #[tokio::test]

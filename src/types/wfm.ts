@@ -151,8 +151,31 @@ export interface ItemsCache {
   items: ItemShort[];
 }
 
+export interface ImageCacheStats {
+  fileCount: number;
+  totalBytes: number;
+}
+
+export type ProxyMode = "system" | "custom" | "direct";
+
+export interface ProxySettings {
+  mode: ProxyMode;
+  url: string;
+}
+
+export type AppLogLevel = "debug" | "info" | "warn" | "error";
+
+export interface AppLogEntry {
+  id: number;
+  timestampMs: number;
+  level: AppLogLevel;
+  source: string;
+  message: string;
+}
+
 export const WFM_EVENTS = {
   WS_STATE: "wfm:ws-state",
   STATUS_CHANGED: "wfm:status-changed",
   AUTH_EXPIRED: "wfm:auth-expired",
+  APP_LOG: "wfm:app-log",
 } as const;

@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { ItemShort, OrderWithUser, UserStatus } from "../types/wfm";
-import { filterAndSortOrders, searchItems } from "./filters";
+import {
+  filterAndSortOrders,
+  formatOrderAttrTags,
+  getOrderTradeTotal,
+  hasItemBulk,
+  hasItemRank,
+  isBulkOrder,
+  searchItems,
+  searchItemsCached,
+} from "./filters";
 
 function makeItem(
   slug: string,
@@ -136,5 +145,90 @@ describe("filterAndSortOrders", () => {
         cyanStars: 2,
       }).map((o) => o.id),
     ).toEqual(["b"]);
+  });
+
+  it("supports sorting by quantity, reputation, status, and rank", () => {
+    const sortOrders: OrderWithUser[] = [
+      makeOrder("1", { platinum: 50, quantity: 2, status: "online", rank: 0, user: { id: "u1", ingameName: "A", slug: "a", reputation: 10, platform: "pc", crossplay: true, status: "online" } }),
+      makeOrder("2", { platinum: 40, quantity: 5, status: "ingame", rank: 10, user: { id: "u2", ingameName: "B", slug: "b", reputation: 30, platform: "pc", crossplay: true, status: "ingame" } }),
+      makeOrder("3", { platinum: 60, quantity: 1, status: "invisible", rank: 5, user: { id: "u3", ingameName: "C", slug: "c", reputation: 5, platform: "pc", crossplay: true, status: "invisible" } }),
+    ];
+
+    expect(
+      filterAndSortOrders(sortOrders, { orderType: "sell", statusFilter: "all", sortBy: "quantity", sortDir: "desc" }).map((o) => o.id),
+    ).toEqual(["2", "1", "3"]);
+    expect(
+      filterAndSortOrders(sortOrders, { orderType: "sell", statusFilter: "all", sortBy: "reputation", sortDir: "desc" }).map((o) => o.id),
+    ).toEqual(["2", "1", "3"]);
+    expect(
+      filterAndSortOrders(sortOrders, { orderType: "sell", statusFilter: "all", sortBy: "status", sortDir: "asc" }).map((o) => o.id),
+    ).toEqual(["2", "1", "3"]);
+    expect(
+      filterAndSortOrders(sortOrders, { orderType: "sell", statusFilter: "all", sortBy: "rank", sortDir: "desc" }).map((o) => o.id),
+    ).toEqual(["2", "3", "1"]);
+  });
+});
+
+describe("attribute guards and cached search", () => {
+  it("detects rank only when maxRank > 0", () => {
+    expect(hasItemRank(undefined)).toBe(false);
+    expect(hasItemRank(null)).toBe(false);
+    expect(hasItemRank(makeItem("a", "A"))).toBe(false);
+    expect(hasItemRank({ ...makeItem("b", "B"), maxRank: null as unknown as undefined })).toBe(false);
+    expect(hasItemRank({ ...makeItem("c", "C"), maxRank: 0 })).toBe(false);
+    expect(hasItemRank({ ...makeItem("d", "D"), maxRank: 5 })).toBe(true);
+  });
+
+  it("formats attr tags without null or spurious star tags", () => {
+    expect(
+      formatOrderAttrTags({
+        rank: null as unknown as undefined,
+        subtype: null as unknown as undefined,
+        amberStars: null as unknown as undefined,
+        cyanStars: null as unknown as undefined,
+      }),
+    ).toEqual([]);
+    expect(formatOrderAttrTags({ rank: 0, subtype: "radiant", amberStars: 1, cyanStars: undefined })).toEqual([
+      "R0",
+      "radiant",
+      "1A 0C",
+    ]);
+  });
+
+  it("returns cached search results for identical inputs", () => {
+    const items = [makeItem("flow", "Flow"), makeItem("blind_rage", "Blind Rage")];
+    const first = searchItemsCached(items, "flow", [], 10);
+    const second = searchItemsCached(items, "flow", [], 10);
+    expect(second).toBe(first);
+  });
+
+  it("supports bulk helpers and bulkFilter", () => {
+    expect(hasItemBulk(undefined)).toBe(false);
+    expect(hasItemBulk({ ...makeItem("a", "A"), bulkTradable: false })).toBe(false);
+    expect(hasItemBulk({ ...makeItem("b", "B"), bulkTradable: true })).toBe(true);
+
+    expect(isBulkOrder({ perTrade: undefined })).toBe(false);
+    expect(isBulkOrder({ perTrade: 1 })).toBe(false);
+    expect(isBulkOrder({ perTrade: 6 })).toBe(true);
+
+    expect(getOrderTradeTotal({ platinum: 5, perTrade: undefined })).toBe(5);
+    expect(getOrderTradeTotal({ platinum: 5, perTrade: 1 })).toBe(5);
+    expect(getOrderTradeTotal({ platinum: 5, perTrade: 6 })).toBe(30);
+
+    const mixed: OrderWithUser[] = [
+      makeOrder("single", { platinum: 10, perTrade: 1 }),
+      makeOrder("none", { platinum: 15 }),
+      makeOrder("bulk", { platinum: 5, perTrade: 6, quantity: 12 }),
+    ];
+
+    expect(
+      filterAndSortOrders(mixed, { orderType: "sell", bulkFilter: "all" }).map((o) => o.id),
+    ).toEqual(["bulk", "single", "none"]);
+    expect(
+      filterAndSortOrders(mixed, { orderType: "sell", bulkFilter: "single" }).map((o) => o.id),
+    ).toEqual(["single", "none"]);
+    expect(
+      filterAndSortOrders(mixed, { orderType: "sell", bulkFilter: "bulk" }).map((o) => o.id),
+    ).toEqual(["bulk"]);
   });
 });

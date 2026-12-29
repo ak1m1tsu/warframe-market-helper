@@ -1,7 +1,16 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { Loader2, Search, X } from "lucide-react";
 import type { CreateOrderRequest, ItemShort, OrderType } from "../types/wfm";
-import { getItemName, getItemThumbUrl, searchItems } from "../lib/filters";
+import {
+  getItemName,
+  hasItemAmberStars,
+  hasItemBulk,
+  hasItemCyanStars,
+  hasItemRank,
+  hasItemSubtypes,
+  searchItemsCached,
+} from "../lib/filters";
+import { ItemImage } from "./ItemImage";
 
 interface OrderFormModalProps {
   open: boolean;
@@ -27,6 +36,7 @@ export function OrderFormModal({
   const [type, setType] = useState<OrderType>("sell");
   const [platinum, setPlatinum] = useState("10");
   const [quantity, setQuantity] = useState("1");
+  const [perTrade, setPerTrade] = useState("1");
   const [visible, setVisible] = useState(true);
   const [rank, setRank] = useState("0");
   const [subtype, setSubtype] = useState("");
@@ -35,17 +45,33 @@ export function OrderFormModal({
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const matches = useMemo(
-    () => searchItems(items, query, favorites, 12),
+    () => searchItemsCached(items, query, favorites, 12),
     [items, query, favorites],
   );
 
   if (!open) return null;
 
   const displayError = validationError ?? error;
+  const showRank = hasItemRank(selectedItem);
+  const showSubtypes = hasItemSubtypes(selectedItem);
+  const showAmber = hasItemAmberStars(selectedItem);
+  const showCyan = hasItemCyanStars(selectedItem);
+  const showBulk = hasItemBulk(selectedItem);
+
+  const platNumPreview = Number(platinum);
+  const qtyNumPreview = Number(quantity);
+  const perTradePreview = Number(perTrade);
+  const isBulkPreview =
+    showBulk &&
+    Number.isInteger(perTradePreview) &&
+    perTradePreview > 1 &&
+    Number.isInteger(platNumPreview) &&
+    platNumPreview >= 1;
 
   function handleSelectItem(item: ItemShort) {
     setSelectedItem(item);
     setQuery("");
+    setPerTrade("1");
     setRank("0");
     setSubtype(item.subtypes?.[0] ?? "");
     setAmberStars("0");
@@ -64,12 +90,21 @@ export function OrderFormModal({
 
     const platNum = Number(platinum);
     const qtyNum = Number(quantity);
+    const perTradeNum = showBulk ? Number(perTrade) : 1;
     if (!Number.isInteger(platNum) || platNum < 1) {
       setValidationError("Platinum must be a whole number of at least 1.");
       return;
     }
     if (!Number.isInteger(qtyNum) || qtyNum < 1) {
       setValidationError("Quantity must be a whole number of at least 1.");
+      return;
+    }
+    if (showBulk && (!Number.isInteger(perTradeNum) || perTradeNum < 1)) {
+      setValidationError("Per Trade must be a whole number of at least 1.");
+      return;
+    }
+    if (showBulk && qtyNum < perTradeNum) {
+      setValidationError(`Quantity must be at least Per Trade (${perTradeNum}).`);
       return;
     }
 
@@ -81,23 +116,25 @@ export function OrderFormModal({
       visible,
     };
 
-    if (selectedItem.maxRank !== undefined) {
+    if (showBulk && perTradeNum > 1) {
+      req.perTrade = perTradeNum;
+    }
+
+    if (showRank) {
       req.rank = Number(rank);
     }
-    if (selectedItem.subtypes && selectedItem.subtypes.length > 0 && subtype) {
+    if (showSubtypes && subtype) {
       req.subtype = subtype;
     }
-    if (selectedItem.maxAmberStars !== undefined && selectedItem.maxAmberStars > 0) {
+    if (showAmber) {
       req.amberStars = Number(amberStars);
     }
-    if (selectedItem.maxCyanStars !== undefined && selectedItem.maxCyanStars > 0) {
+    if (showCyan) {
       req.cyanStars = Number(cyanStars);
     }
 
     await onSubmit(req);
   }
-
-  const thumb = getItemThumbUrl(selectedItem ?? undefined);
 
   return (
     <div
@@ -106,65 +143,71 @@ export function OrderFormModal({
       aria-modal="true"
       aria-label="Create new order"
     >
-      <div className="w-full max-w-md rounded-xl border border-[#263147] bg-[#121826] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[#263147] px-4 py-3">
-          <h2 className="text-sm font-semibold text-slate-100">
+      <div
+        style={{ borderRadius: "var(--ui-radius)" }}
+        className="w-full max-w-md border border-border bg-surface shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-border px-4 py-3">
+          <h2 className="text-base font-semibold text-foreground">
             New Market Order
           </h2>
           <button
             type="button"
             onClick={onClose}
             disabled={busy}
-            className="rounded p-1 text-slate-400 transition-colors hover:bg-[#1a2335] hover:text-slate-100"
+            className="rounded p-1 text-muted transition-colors hover:bg-elevated hover:text-foreground"
             aria-label="Close modal"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <form onSubmit={handleFormSubmit} className="space-y-3 p-4">
+        <form onSubmit={handleFormSubmit} className="space-y-3.5 p-4">
           {/* Item Selector */}
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-300">
+            <label className="mb-1.5 block text-xs font-medium text-muted">
               Item
             </label>
             {selectedItem ? (
-              <div className="flex items-center justify-between gap-2 rounded-md border border-[#263147] bg-[#0b0f17] px-2.5 py-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  {thumb && (
-                    <img
-                      src={thumb}
-                      alt=""
-                      className="h-6 w-6 shrink-0 object-contain"
-                    />
-                  )}
-                  <span className="truncate text-xs font-medium text-slate-100">
+              <div
+                style={{ borderRadius: "var(--ui-radius)" }}
+                className="flex items-center justify-between gap-2.5 border border-border bg-canvas px-3 py-2"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <ItemImage item={selectedItem} size="sm" lazy={false} />
+                  <span className="truncate text-sm font-medium text-foreground">
                     {getItemName(selectedItem)}
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSelectedItem(null)}
-                  className="text-[11px] text-[#38bdf8] hover:underline"
+                  className="text-xs text-cyan hover:underline"
                 >
                   Change
                 </button>
               </div>
             ) : (
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 rounded-md border border-[#263147] bg-[#0b0f17] px-2.5 py-2 focus-within:border-[#38bdf8]">
-                  <Search className="h-3.5 w-3.5 text-slate-400" />
+              <div className="space-y-1.5">
+                <div
+                  style={{ borderRadius: "var(--ui-radius)" }}
+                  className="flex items-center gap-2 border border-border bg-canvas px-3 py-2 focus-within:border-cyan"
+                >
+                  <Search className="h-4 w-4 text-muted" />
                   <input
                     type="text"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="Search item..."
-                    className="w-full bg-transparent text-xs text-slate-100 placeholder-slate-500 outline-none"
+                    className="w-full bg-transparent text-sm text-foreground placeholder-muted outline-none"
                   />
                 </div>
-                <div className="max-h-40 overflow-y-auto rounded-md border border-[#263147] bg-[#0b0f17]">
+                <div
+                  style={{ borderRadius: "var(--ui-radius)" }}
+                  className="max-h-48 overflow-y-auto border border-border bg-canvas"
+                >
                   {matches.length === 0 ? (
-                    <div className="px-3 py-2 text-[11px] text-slate-500">
+                    <div className="px-3 py-2.5 text-xs text-muted">
                       No items found
                     </div>
                   ) : (
@@ -173,8 +216,9 @@ export function OrderFormModal({
                         key={item.id}
                         type="button"
                         onClick={() => handleSelectItem(item)}
-                        className="flex w-full items-center gap-2 border-b border-[#263147]/50 px-2.5 py-1.5 text-left text-xs text-slate-200 last:border-b-0 hover:bg-[#1a2335]"
+                        className="flex w-full items-center gap-2.5 border-b border-border/50 px-3 py-2 text-left text-sm text-foreground last:border-b-0 hover:bg-elevated"
                       >
+                        <ItemImage item={item} size="sm" />
                         <span className="truncate">{getItemName(item)}</span>
                       </button>
                     ))
@@ -189,10 +233,11 @@ export function OrderFormModal({
             <button
               type="button"
               onClick={() => setType("sell")}
-              className={`rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors ${
+              style={{ borderRadius: "var(--ui-radius)" }}
+              className={`border px-3 py-2 text-xs font-semibold transition-colors ${
                 type === "sell"
-                  ? "border-[#38bdf8]/60 bg-[#38bdf8]/15 text-[#38bdf8]"
-                  : "border-[#263147] bg-[#0b0f17] text-slate-400 hover:text-slate-200"
+                  ? "border-cyan/60 bg-cyan/15 text-cyan"
+                  : "border-border bg-canvas text-muted hover:text-foreground"
               }`}
             >
               Sell Order
@@ -200,21 +245,22 @@ export function OrderFormModal({
             <button
               type="button"
               onClick={() => setType("buy")}
-              className={`rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors ${
+              style={{ borderRadius: "var(--ui-radius)" }}
+              className={`border px-3 py-2 text-xs font-semibold transition-colors ${
                 type === "buy"
-                  ? "border-[#22c55e]/60 bg-[#22c55e]/15 text-[#86efac]"
-                  : "border-[#263147] bg-[#0b0f17] text-slate-400 hover:text-slate-200"
+                  ? "border-ingame/60 bg-ingame/15 text-[#86efac]"
+                  : "border-border bg-canvas text-muted hover:text-foreground"
               }`}
             >
               Buy Order
             </button>
           </div>
 
-          {/* Platinum + Quantity */}
-          <div className="grid grid-cols-2 gap-3">
+          {/* Platinum + Quantity (+ Per Trade for bulk-tradable items) */}
+          <div className={`grid gap-3 ${showBulk ? "grid-cols-3" : "grid-cols-2"}`}>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">
-                Platinum
+              <label className="mb-1 block text-xs font-medium text-muted">
+                {showBulk ? "Platinum (each)" : "Platinum"}
               </label>
               <input
                 type="number"
@@ -222,11 +268,12 @@ export function OrderFormModal({
                 step={1}
                 value={platinum}
                 onChange={(e) => setPlatinum(e.target.value)}
-                className="w-full rounded-md border border-[#263147] bg-[#0b0f17] px-2.5 py-1.5 font-mono text-xs text-[#d4af37] outline-none focus:border-[#38bdf8]"
+                style={{ borderRadius: "var(--ui-radius)" }}
+                className="w-full border border-border bg-canvas px-3 py-2 font-mono text-sm text-gold outline-none focus:border-cyan"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">
+              <label className="mb-1 block text-xs font-medium text-muted">
                 Quantity
               </label>
               <input
@@ -235,23 +282,55 @@ export function OrderFormModal({
                 step={1}
                 value={quantity}
                 onChange={(e) => setQuantity(e.target.value)}
-                className="w-full rounded-md border border-[#263147] bg-[#0b0f17] px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-[#38bdf8]"
+                style={{ borderRadius: "var(--ui-radius)" }}
+                className="w-full border border-border bg-canvas px-3 py-2 font-mono text-sm text-foreground outline-none focus:border-cyan"
               />
             </div>
+            {showBulk && (
+              <div>
+                <label className="mb-1 block text-xs font-medium text-muted">
+                  Per Trade (Bulk)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={perTrade}
+                  onChange={(e) => setPerTrade(e.target.value)}
+                  style={{ borderRadius: "var(--ui-radius)" }}
+                  className="w-full border border-border bg-canvas px-3 py-2 font-mono text-sm text-foreground outline-none focus:border-cyan"
+                />
+              </div>
+            )}
           </div>
 
+          {isBulkPreview && (
+            <div
+              style={{ borderRadius: "var(--ui-radius)" }}
+              className="border border-gold/40 bg-gold/10 px-3 py-2 text-xs text-gold"
+            >
+              Bulk trade: <span className="font-mono font-semibold">{perTradePreview} × {platNumPreview}p = {perTradePreview * platNumPreview}p</span> per trade
+              {Number.isInteger(qtyNumPreview) && qtyNumPreview >= perTradePreview && (
+                <span className="text-foreground/80">
+                  {" "}• {Math.floor(qtyNumPreview / perTradePreview)} full trade(s)
+                </span>
+              )}
+            </div>
+          )}
+
           {/* Dynamic Attributes */}
-          {selectedItem && (
+          {selectedItem && (showRank || showSubtypes || showAmber || showCyan) && (
             <div className="grid grid-cols-2 gap-3">
-              {selectedItem.maxRank !== undefined && (
+              {showRank && selectedItem.maxRank != null && (
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-300">
+                  <label className="mb-1 block text-xs font-medium text-muted">
                     Rank (0–{selectedItem.maxRank})
                   </label>
                   <select
                     value={rank}
                     onChange={(e) => setRank(e.target.value)}
-                    className="w-full rounded-md border border-[#263147] bg-[#0b0f17] px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-[#38bdf8]"
+                    style={{ borderRadius: "var(--ui-radius)" }}
+                    className="w-full border border-border bg-canvas px-3 py-2 text-sm text-foreground outline-none focus:border-cyan"
                   >
                     {Array.from({ length: selectedItem.maxRank + 1 }).map((_, r) => (
                       <option key={r} value={String(r)}>
@@ -262,15 +341,16 @@ export function OrderFormModal({
                 </div>
               )}
 
-              {selectedItem.subtypes && selectedItem.subtypes.length > 0 && (
+              {showSubtypes && selectedItem.subtypes && (
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-300">
+                  <label className="mb-1 block text-xs font-medium text-muted">
                     Subtype
                   </label>
                   <select
                     value={subtype}
                     onChange={(e) => setSubtype(e.target.value)}
-                    className="w-full rounded-md border border-[#263147] bg-[#0b0f17] px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-[#38bdf8]"
+                    style={{ borderRadius: "var(--ui-radius)" }}
+                    className="w-full border border-border bg-canvas px-3 py-2 text-sm text-foreground outline-none focus:border-cyan"
                   >
                     {selectedItem.subtypes.map((st) => (
                       <option key={st} value={st}>
@@ -281,57 +361,60 @@ export function OrderFormModal({
                 </div>
               )}
 
-              {selectedItem.maxAmberStars !== undefined &&
-                selectedItem.maxAmberStars > 0 && (
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-300">
-                      Amber Stars (0–{selectedItem.maxAmberStars})
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={selectedItem.maxAmberStars}
-                      step={1}
-                      value={amberStars}
-                      onChange={(e) => setAmberStars(e.target.value)}
-                      className="w-full rounded-md border border-[#263147] bg-[#0b0f17] px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-[#38bdf8]"
-                    />
-                  </div>
-                )}
+              {showAmber && selectedItem.maxAmberStars != null && (
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted">
+                    Amber Stars (0–{selectedItem.maxAmberStars})
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={selectedItem.maxAmberStars}
+                    step={1}
+                    value={amberStars}
+                    onChange={(e) => setAmberStars(e.target.value)}
+                    style={{ borderRadius: "var(--ui-radius)" }}
+                    className="w-full border border-border bg-canvas px-3 py-2 font-mono text-sm text-foreground outline-none focus:border-cyan"
+                  />
+                </div>
+              )}
 
-              {selectedItem.maxCyanStars !== undefined &&
-                selectedItem.maxCyanStars > 0 && (
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-300">
-                      Cyan Stars (0–{selectedItem.maxCyanStars})
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={selectedItem.maxCyanStars}
-                      step={1}
-                      value={cyanStars}
-                      onChange={(e) => setCyanStars(e.target.value)}
-                      className="w-full rounded-md border border-[#263147] bg-[#0b0f17] px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-[#38bdf8]"
-                    />
-                  </div>
-                )}
+              {showCyan && selectedItem.maxCyanStars != null && (
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-muted">
+                    Cyan Stars (0–{selectedItem.maxCyanStars})
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={selectedItem.maxCyanStars}
+                    step={1}
+                    value={cyanStars}
+                    onChange={(e) => setCyanStars(e.target.value)}
+                    style={{ borderRadius: "var(--ui-radius)" }}
+                    className="w-full border border-border bg-canvas px-3 py-2 font-mono text-sm text-foreground outline-none focus:border-cyan"
+                  />
+                </div>
+              )}
             </div>
           )}
 
           {/* Visible Toggle */}
-          <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+          <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground/90">
             <input
               type="checkbox"
               checked={visible}
               onChange={(e) => setVisible(e.target.checked)}
-              className="h-3.5 w-3.5 accent-[#d4af37]"
+              className="h-4 w-4 accent-gold"
             />
             Visible on warframe.market
           </label>
 
           {displayError && (
-            <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+            <div
+              style={{ borderRadius: "var(--ui-radius)" }}
+              className="border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200"
+            >
               {displayError}
             </div>
           )}
@@ -341,14 +424,16 @@ export function OrderFormModal({
               type="button"
               onClick={onClose}
               disabled={busy}
-              className="rounded-md border border-[#263147] px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:bg-[#1a2335]"
+              style={{ borderRadius: "var(--ui-radius)" }}
+              className="border border-border px-3.5 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-elevated hover:text-foreground"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={busy}
-              className="flex items-center gap-1.5 rounded-md bg-[#d4af37] px-3.5 py-1.5 text-xs font-semibold text-[#0b0f17] transition-opacity hover:opacity-90 disabled:opacity-60"
+              style={{ borderRadius: "var(--ui-radius)" }}
+              className="flex items-center gap-1.5 bg-gold px-4 py-1.5 text-xs font-semibold text-canvas transition-opacity hover:opacity-90 disabled:opacity-60"
             >
               {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               Create Order

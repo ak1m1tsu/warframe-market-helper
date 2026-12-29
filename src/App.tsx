@@ -1,25 +1,57 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  AppLogEntry,
   AuthSessionInfo,
   CreateOrderRequest,
   ItemShort,
-  MarketCheckResult,
   Order,
   OrderWithUser,
+  ProxySettings,
   UpdateOrderRequest,
   UserStatus,
   WsConnectionState,
 } from "./types/wfm";
 import * as ipc from "./lib/ipc";
+import { clearMemoryImageCache } from "./lib/imageCache";
+import {
+  getCachedOrders,
+  invalidateOrdersCache,
+  setCachedOrders,
+} from "./lib/ordersCache";
+import {
+  applyUiSettingsToDom,
+  loadLocalUiSettings,
+  parseUiSettings,
+  saveLocalUiSettings,
+  serializeUiSettings,
+  type UiSettings,
+} from "./lib/uiSettings";
 import { TopBar, type AppTab } from "./components/TopBar";
 import { MarketTab } from "./components/MarketTab";
 import { MyOrdersTab } from "./components/MyOrdersTab";
 import { AuthModal } from "./components/AuthModal";
 import { OrderFormModal } from "./components/OrderFormModal";
+import { SettingsDrawer, type SettingsTab } from "./components/SettingsDrawer";
 import { ToastContainer, type ToastMessage, type ToastTone } from "./components/Toast";
 
 export function App() {
   const [activeTab, setActiveTab] = useState<AppTab>("market");
+
+  // UI customization settings
+  const [uiSettings, setUiSettings] = useState<UiSettings>(() => {
+    const initial = loadLocalUiSettings();
+    applyUiSettingsToDom(initial);
+    return initial;
+  });
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
+  const [proxySettings, setProxySettings] = useState<ProxySettings>({
+    mode: "system",
+    url: "",
+  });
+  const [appLogs, setAppLogs] = useState<AppLogEntry[]>([]);
+  const settingsSaveTimerRef = useRef<number | null>(null);
+  const settingsHydratedRef = useRef(false);
 
   // Session state
   const [session, setSession] = useState<AuthSessionInfo>({
@@ -43,6 +75,8 @@ export function App() {
   const [marketOrders, setMarketOrders] = useState<OrderWithUser[]>([]);
   const [marketOrdersLoading, setMarketOrdersLoading] = useState(false);
   const [marketOrdersError, setMarketOrdersError] = useState<string | null>(null);
+  const [marketOrdersFetchedAt, setMarketOrdersFetchedAt] = useState<number | null>(null);
+  const [marketOrdersFromCache, setMarketOrdersFromCache] = useState(false);
 
   // My orders
   const [myOrders, setMyOrders] = useState<Order[]>([]);
@@ -53,12 +87,13 @@ export function App() {
   const [newOrderBusy, setNewOrderBusy] = useState(false);
   const [newOrderError, setNewOrderError] = useState<string | null>(null);
 
-  // Market check drawer
-  const [marketCheckOrderId, setMarketCheckOrderId] = useState<string | null>(null);
-  const [marketCheckLoading, setMarketCheckLoading] = useState(false);
-  const [marketCheckError, setMarketCheckError] = useState<string | null>(null);
-  const [marketCheckResult, setMarketCheckResult] =
-    useState<MarketCheckResult | null>(null);
+  // Compare drawer
+  const [compareOrderId, setCompareOrderId] = useState<string | null>(null);
+  const [compareOrders, setCompareOrders] = useState<OrderWithUser[]>([]);
+  const [compareLoading, setCompareLoading] = useState(false);
+  const [compareError, setCompareError] = useState<string | null>(null);
+  const [compareFetchedAt, setCompareFetchedAt] = useState<number | null>(null);
+  const [compareFromCache, setCompareFromCache] = useState(false);
 
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -76,6 +111,28 @@ export function App() {
     },
     [dismissToast],
   );
+
+  // Apply and persist UI settings on change
+  useEffect(() => {
+    applyUiSettingsToDom(uiSettings);
+    saveLocalUiSettings(uiSettings);
+
+    if (!settingsHydratedRef.current) return;
+    if (settingsSaveTimerRef.current !== null) {
+      window.clearTimeout(settingsSaveTimerRef.current);
+    }
+    settingsSaveTimerRef.current = window.setTimeout(() => {
+      ipc.saveUiSettings(serializeUiSettings(uiSettings)).catch(() => {
+        // Non-fatal outside Tauri runtime
+      });
+    }, 300);
+
+    return () => {
+      if (settingsSaveTimerRef.current !== null) {
+        window.clearTimeout(settingsSaveTimerRef.current);
+      }
+    };
+  }, [uiSettings]);
 
   const loadCatalog = useCallback(
     async (forceRefresh = false) => {
@@ -108,19 +165,39 @@ export function App() {
     }
   }, []);
 
-  const loadItemOrders = useCallback(async (slug: string) => {
-    setMarketOrdersLoading(true);
-    setMarketOrdersError(null);
-    try {
-      const list = await ipc.getItemOrders(slug);
-      setMarketOrders(list);
-    } catch (err) {
-      setMarketOrdersError(ipc.formatIpcError(err));
-      setMarketOrders([]);
-    } finally {
-      setMarketOrdersLoading(false);
-    }
-  }, []);
+  const loadItemOrders = useCallback(
+    async (slug: string, forceRefresh = false) => {
+      const ttlMs = uiSettings.ordersCacheTtlSec * 1000;
+      if (!forceRefresh) {
+        const cached = getCachedOrders(slug, ttlMs);
+        if (cached) {
+          setMarketOrders(cached.orders);
+          setMarketOrdersFetchedAt(cached.fetchedAt);
+          setMarketOrdersFromCache(true);
+          setMarketOrdersError(null);
+          return;
+        }
+      }
+
+      setMarketOrdersLoading(true);
+      setMarketOrdersError(null);
+      try {
+        const list = await ipc.getItemOrders(slug);
+        const entry = setCachedOrders(slug, list);
+        setMarketOrders(entry.orders);
+        setMarketOrdersFetchedAt(entry.fetchedAt);
+        setMarketOrdersFromCache(false);
+      } catch (err) {
+        setMarketOrdersError(ipc.formatIpcError(err));
+        setMarketOrders([]);
+        setMarketOrdersFetchedAt(null);
+        setMarketOrdersFromCache(false);
+      } finally {
+        setMarketOrdersLoading(false);
+      }
+    },
+    [uiSettings.ordersCacheTtlSec],
+  );
 
   // Bootstrap on mount & subscribe to backend events
   useEffect(() => {
@@ -129,7 +206,21 @@ export function App() {
 
     (async () => {
       try {
-        const [u1, u2, u3] = await Promise.all([
+        const raw = await ipc.getUiSettings();
+        if (active && raw) {
+          const parsed = parseUiSettings(raw);
+          setUiSettings(parsed);
+          applyUiSettingsToDom(parsed);
+          saveLocalUiSettings(parsed);
+        }
+      } catch {
+        // Ignore outside Tauri runtime
+      } finally {
+        settingsHydratedRef.current = true;
+      }
+
+      try {
+        const [u1, u2, u3, u4] = await Promise.all([
           ipc.onWsState((wsState: WsConnectionState) => {
             if (!active) return;
             setSession((prev) => ({ ...prev, wsState }));
@@ -147,17 +238,49 @@ export function App() {
               wsState: { state: "disconnected" },
             });
             setMyOrders([]);
-            setMarketCheckOrderId(null);
-            setMarketCheckResult(null);
+            setCompareOrderId(null);
+            setCompareOrders([]);
+            setCompareFetchedAt(null);
+            setCompareFromCache(false);
             pushToast("Session expired. Please sign in again.", "error");
           }),
+          ipc.onAppLog((entry: AppLogEntry) => {
+            if (!active) return;
+            setAppLogs((prev) => {
+              if (prev.some((e) => e.id === entry.id)) return prev;
+              const next = [...prev, entry];
+              return next.length > 500 ? next.slice(next.length - 500) : next;
+            });
+          }),
         ]);
-        unlisteners.push(u1, u2, u3);
+        unlisteners.push(u1, u2, u3, u4);
       } catch {
         // Ignore when running outside Tauri webview (e.g., plain browser preview)
       }
 
+      try {
+        const initialLogs = await ipc.getAppLogs();
+        if (active && initialLogs.length > 0) {
+          setAppLogs((prev) => {
+            const byId = new Map<number, AppLogEntry>();
+            for (const entry of initialLogs) byId.set(entry.id, entry);
+            for (const entry of prev) byId.set(entry.id, entry);
+            const merged = Array.from(byId.values()).sort((a, b) => a.id - b.id);
+            return merged.length > 500 ? merged.slice(merged.length - 500) : merged;
+          });
+        }
+      } catch {
+        // Non-fatal outside Tauri runtime
+      }
+
       loadCatalog(false);
+
+      try {
+        const savedProxy = await ipc.getProxySettings();
+        if (active) setProxySettings(savedProxy);
+      } catch {
+        // Non-fatal outside Tauri runtime
+      }
 
       try {
         const favs = await ipc.getFavorites();
@@ -188,7 +311,7 @@ export function App() {
 
   async function handleSelectItem(item: ItemShort) {
     setSelectedItem(item);
-    await loadItemOrders(item.slug);
+    await loadItemOrders(item.slug, false);
   }
 
   async function handleToggleFavorite(slug: string) {
@@ -209,6 +332,54 @@ export function App() {
     }
   }
 
+  async function handleCopySettingsJson(json: string) {
+    try {
+      await ipc.copyToClipboard(json);
+      pushToast("Copied UI settings JSON to clipboard.", "success");
+    } catch (err) {
+      pushToast(ipc.formatIpcError(err), "error");
+    }
+  }
+
+  async function handleSaveProxySettings(next: ProxySettings): Promise<ProxySettings> {
+    const saved = await ipc.setProxySettings(next);
+    setProxySettings(saved);
+    return saved;
+  }
+
+  async function handleClearImageCache() {
+    clearMemoryImageCache();
+    return ipc.clearImageCache();
+  }
+
+  async function handleReconnectWs() {
+    try {
+      await ipc.reconnectWs();
+      pushToast("WebSocket reconnect requested.", "info");
+    } catch (err) {
+      pushToast(ipc.formatIpcError(err), "error");
+    }
+  }
+
+  async function handleClearLogs() {
+    try {
+      await ipc.clearAppLogs();
+      setAppLogs([]);
+      pushToast("App logs cleared.", "info");
+    } catch (err) {
+      pushToast(ipc.formatIpcError(err), "error");
+    }
+  }
+
+  async function handleCopyLogs(text: string) {
+    try {
+      await ipc.copyToClipboard(text);
+      pushToast("Copied logs to clipboard.", "success");
+    } catch (err) {
+      pushToast(ipc.formatIpcError(err), "error");
+    }
+  }
+
   async function handleSignInPassword(email: string, password: string) {
     setAuthBusy(true);
     setAuthError(null);
@@ -216,7 +387,10 @@ export function App() {
       const info = await ipc.signInPassword(email, password);
       setSession(info);
       setAuthModalOpen(false);
-      pushToast(`Signed in as ${info.user?.ingameName ?? "Tenno"} (Invisible).`, "success");
+      pushToast(
+        `Signed in as ${info.user?.ingameName ?? "Tenno"} (Invisible).`,
+        "success",
+      );
       loadMyOrders();
     } catch (err) {
       setAuthError(ipc.formatIpcError(err));
@@ -232,7 +406,10 @@ export function App() {
       const info = await ipc.signInToken(token);
       setSession(info);
       setAuthModalOpen(false);
-      pushToast(`Signed in as ${info.user?.ingameName ?? "Tenno"} (Invisible).`, "success");
+      pushToast(
+        `Signed in as ${info.user?.ingameName ?? "Tenno"} (Invisible).`,
+        "success",
+      );
       loadMyOrders();
     } catch (err) {
       setAuthError(ipc.formatIpcError(err));
@@ -251,8 +428,10 @@ export function App() {
         wsState: { state: "disconnected" },
       });
       setMyOrders([]);
-      setMarketCheckOrderId(null);
-      setMarketCheckResult(null);
+      setCompareOrderId(null);
+      setCompareOrders([]);
+      setCompareFetchedAt(null);
+      setCompareFromCache(false);
       pushToast("Signed out.", "info");
     } catch (err) {
       pushToast(ipc.formatIpcError(err), "error");
@@ -300,23 +479,25 @@ export function App() {
     }
   }
 
-  async function handleCloseOne(id: string) {
+  async function handleCloseQuantity(id: string, quantity: number) {
     setBusyOrderId(id);
     try {
-      await ipc.closeOrder(id, 1);
+      await ipc.closeOrder(id, quantity);
+      const current = myOrders.find((o) => o.id === id);
       setMyOrders((prev) =>
         prev
-          .map((o) => (o.id === id ? { ...o, quantity: o.quantity - 1 } : o))
+          .map((o) =>
+            o.id === id ? { ...o, quantity: o.quantity - quantity } : o,
+          )
           .filter((o) => o.quantity > 0),
       );
-      if (marketCheckOrderId === id) {
-        const current = myOrders.find((o) => o.id === id);
-        if (current && current.quantity <= 1) {
-          setMarketCheckOrderId(null);
-          setMarketCheckResult(null);
-        }
+      if (compareOrderId === id && current && current.quantity <= quantity) {
+        setCompareOrderId(null);
+        setCompareOrders([]);
+        setCompareFetchedAt(null);
+        setCompareFromCache(false);
       }
-      pushToast("Closed 1 unit.", "success");
+      pushToast(`Closed ${quantity} unit${quantity === 1 ? "" : "s"}.`, "success");
     } catch (err) {
       pushToast(ipc.formatIpcError(err), "error");
     } finally {
@@ -329,9 +510,11 @@ export function App() {
     try {
       await ipc.deleteOrder(id);
       setMyOrders((prev) => prev.filter((o) => o.id !== id));
-      if (marketCheckOrderId === id) {
-        setMarketCheckOrderId(null);
-        setMarketCheckResult(null);
+      if (compareOrderId === id) {
+        setCompareOrderId(null);
+        setCompareOrders([]);
+        setCompareFetchedAt(null);
+        setCompareFromCache(false);
       }
       pushToast("Order deleted.", "info");
     } catch (err) {
@@ -341,23 +524,45 @@ export function App() {
     }
   }
 
-  async function handleCheckMarket(order: Order, itemSlug: string) {
-    setMarketCheckOrderId(order.id);
-    setMarketCheckLoading(true);
-    setMarketCheckError(null);
-    setMarketCheckResult(null);
+  async function handleCompareOrder(
+    order: Order,
+    itemSlug: string,
+    forceRefresh = false,
+  ) {
+    setCompareOrderId(order.id);
+    setCompareError(null);
+
+    const ttlMs = uiSettings.ordersCacheTtlSec * 1000;
+    if (!forceRefresh) {
+      const cached = getCachedOrders(itemSlug, ttlMs);
+      if (cached) {
+        setCompareOrders(cached.orders);
+        setCompareFetchedAt(cached.fetchedAt);
+        setCompareFromCache(true);
+        setCompareLoading(false);
+        return;
+      }
+    }
+
+    setCompareLoading(true);
     try {
-      const res = await ipc.checkMarketForOrder(order.id, itemSlug);
-      setMarketCheckResult(res);
+      const list = await ipc.getItemOrders(itemSlug);
+      const entry = setCachedOrders(itemSlug, list);
+      setCompareOrders(entry.orders);
+      setCompareFetchedAt(entry.fetchedAt);
+      setCompareFromCache(false);
     } catch (err) {
-      setMarketCheckError(ipc.formatIpcError(err));
+      setCompareError(ipc.formatIpcError(err));
+      setCompareOrders([]);
+      setCompareFetchedAt(null);
+      setCompareFromCache(false);
     } finally {
-      setMarketCheckLoading(false);
+      setCompareLoading(false);
     }
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#0b0f17] text-slate-100">
+    <div className="flex min-h-screen flex-col bg-canvas text-foreground">
       <TopBar
         activeTab={activeTab}
         onTabChange={(tab) => {
@@ -377,9 +582,25 @@ export function App() {
           setAuthModalOpen(true);
         }}
         onSignOutClick={handleSignOut}
+        onSettingsClick={() => {
+          setSettingsTab("appearance");
+          setSettingsOpen(true);
+        }}
+        onWsClick={() => {
+          setSettingsTab("debug");
+          setSettingsOpen(true);
+        }}
       />
 
-      <main className="mx-auto w-full max-w-[1040px] flex-1 p-3">
+      <main
+        style={{
+          maxWidth:
+            uiSettings.maxContentWidth === 0
+              ? "100%"
+              : `${uiSettings.maxContentWidth}px`,
+        }}
+        className="mx-auto w-full flex-1 p-4"
+      >
         {activeTab === "market" ? (
           <MarketTab
             items={items}
@@ -389,24 +610,31 @@ export function App() {
             orders={marketOrders}
             ordersLoading={marketOrdersLoading}
             ordersError={marketOrdersError}
+            ordersFetchedAt={marketOrdersFetchedAt}
+            ordersFromCache={marketOrdersFromCache}
             onSelectItem={handleSelectItem}
             onRefreshCatalog={() => loadCatalog(true)}
             onToggleFavorite={handleToggleFavorite}
-            onRefreshOrders={() => selectedItem && loadItemOrders(selectedItem.slug)}
+            onRefreshOrders={(force = true) =>
+              selectedItem && loadItemOrders(selectedItem.slug, force)
+            }
             onCopyWhisper={handleCopyWhisper}
           />
         ) : (
           <MyOrdersTab
             authenticated={session.authenticated}
+            currentUserId={session.user?.id ?? null}
             items={items}
             orders={myOrders}
             loading={myOrdersLoading}
             busyOrderId={busyOrderId}
             error={myOrdersError}
-            marketCheckOrderId={marketCheckOrderId}
-            marketCheckLoading={marketCheckLoading}
-            marketCheckError={marketCheckError}
-            marketCheckResult={marketCheckResult}
+            compareOrderId={compareOrderId}
+            compareOrders={compareOrders}
+            compareLoading={compareLoading}
+            compareError={compareError}
+            compareFetchedAt={compareFetchedAt}
+            compareFromCache={compareFromCache}
             onSignInClick={() => {
               setAuthError(null);
               setAuthModalOpen(true);
@@ -417,14 +645,18 @@ export function App() {
             }}
             onRefreshOrders={loadMyOrders}
             onSaveOrder={handleSaveOrder}
-            onCloseOne={handleCloseOne}
+            onCloseQuantity={handleCloseQuantity}
             onDeleteOrder={handleDeleteOrder}
-            onCheckMarket={handleCheckMarket}
-            onCloseMarketCheck={() => {
-              setMarketCheckOrderId(null);
-              setMarketCheckResult(null);
-              setMarketCheckError(null);
+            onCompareOrder={handleCompareOrder}
+            onCloseCompare={() => {
+              setCompareOrderId(null);
+              setCompareOrders([]);
+              setCompareError(null);
+              setCompareFetchedAt(null);
+              setCompareFromCache(false);
             }}
+            onCopyWhisper={handleCopyWhisper}
+            onNotify={pushToast}
           />
         )}
       </main>
@@ -446,6 +678,32 @@ export function App() {
         error={newOrderError}
         onClose={() => !newOrderBusy && setNewOrderOpen(false)}
         onSubmit={handleCreateOrder}
+      />
+
+      <SettingsDrawer
+        open={settingsOpen}
+        activeTab={settingsTab}
+        onTabChange={setSettingsTab}
+        settings={uiSettings}
+        proxySettings={proxySettings}
+        wsState={session.wsState}
+        authenticated={session.authenticated}
+        userStatus={session.status}
+        userName={session.user?.ingameName ?? null}
+        logs={appLogs}
+        onChange={setUiSettings}
+        onSaveProxySettings={handleSaveProxySettings}
+        onClose={() => setSettingsOpen(false)}
+        onClearOrdersCache={() => {
+          invalidateOrdersCache();
+          setMarketOrdersFromCache(false);
+        }}
+        onClearImageCache={handleClearImageCache}
+        onCopyJson={handleCopySettingsJson}
+        onReconnectWs={handleReconnectWs}
+        onClearLogs={handleClearLogs}
+        onCopyLogs={handleCopyLogs}
+        onNotify={pushToast}
       />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

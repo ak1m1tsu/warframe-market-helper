@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod error;
+pub mod logger;
 pub mod state;
 pub mod storage;
 pub mod tray;
@@ -9,6 +10,7 @@ use std::sync::atomic::Ordering;
 
 use tauri::{Manager, WindowEvent};
 
+use crate::logger::AppLogger;
 use crate::state::AppState;
 use crate::wfm::http::WfmHttpClient;
 use crate::wfm::ws::WsManager;
@@ -24,13 +26,33 @@ pub fn run() {
                 .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
             std::fs::create_dir_all(&data_dir)?;
 
-            let http =
-                WfmHttpClient::new().map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
-            let ws = WsManager::spawn(app.handle().clone());
+            let logger = AppLogger::new(app.handle().clone());
+            logger.info("app", "Warframe Market Helper started");
+
+            let proxy_settings = storage::load_proxy_settings(&data_dir).unwrap_or_default();
+            let http = match WfmHttpClient::new_with_proxy(&proxy_settings) {
+                Ok(client) => client,
+                Err(err) => {
+                    logger.warn(
+                        "network",
+                        format!("Saved proxy settings invalid ({err}); falling back to system proxy"),
+                    );
+                    WfmHttpClient::new().map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?
+                }
+            };
+            let ws = WsManager::spawn(app.handle().clone(), logger.clone(), proxy_settings.clone());
             let items_cache = storage::load_items_cache(&data_dir).unwrap_or(None);
             let favorites = storage::load_favorites(&data_dir).unwrap_or_default();
 
-            app.manage(AppState::new(http, ws, data_dir, items_cache, favorites));
+            app.manage(AppState::new(
+                http,
+                ws,
+                logger,
+                data_dir,
+                items_cache,
+                favorites,
+                proxy_settings,
+            ));
             tray::setup_tray(app).map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
 
             Ok(())
@@ -65,6 +87,16 @@ pub fn run() {
             commands::close_order,
             commands::delete_order,
             commands::check_market_for_order,
+            commands::get_cached_image,
+            commands::get_image_cache_stats,
+            commands::clear_image_cache,
+            commands::get_ui_settings,
+            commands::save_ui_settings,
+            commands::get_app_logs,
+            commands::clear_app_logs,
+            commands::reconnect_ws,
+            commands::get_proxy_settings,
+            commands::set_proxy_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Warframe Market Helper");

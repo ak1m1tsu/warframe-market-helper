@@ -1,21 +1,101 @@
-import type { ItemShort, OrderType, OrderWithUser } from "../types/wfm";
+import type { ItemShort, Order, OrderType, OrderWithUser, UserStatus } from "../types/wfm";
 
 export type StatusFilter = "ingame" | "online+" | "all";
+export type BulkFilter = "all" | "single" | "bulk";
+export type OrderSortField = "price" | "quantity" | "reputation" | "rank" | "status";
+export type SortDirection = "asc" | "desc";
 
 export interface OrderFilterOptions {
   statusFilter?: StatusFilter;
+  bulkFilter?: BulkFilter;
   orderType: OrderType;
   rank?: number;
   subtype?: string;
   amberStars?: number;
   cyanStars?: number;
+  sortBy?: OrderSortField;
+  sortDir?: SortDirection;
+}
+
+const STATUS_WEIGHT: Record<UserStatus, number> = {
+  ingame: 0,
+  online: 1,
+  invisible: 2,
+};
+
+export function hasItemRank(item?: ItemShort | null): boolean {
+  return typeof item?.maxRank === "number" && item.maxRank > 0;
+}
+
+export function hasItemSubtypes(item?: ItemShort | null): boolean {
+  return Array.isArray(item?.subtypes) && item.subtypes.length > 0;
+}
+
+export function hasItemAmberStars(item?: ItemShort | null): boolean {
+  return typeof item?.maxAmberStars === "number" && item.maxAmberStars > 0;
+}
+
+export function hasItemCyanStars(item?: ItemShort | null): boolean {
+  return typeof item?.maxCyanStars === "number" && item.maxCyanStars > 0;
+}
+
+export function hasItemBulk(item?: ItemShort | null): boolean {
+  return item?.bulkTradable === true;
+}
+
+export function isBulkOrder(order: Pick<Order, "perTrade">): boolean {
+  return (
+    typeof order.perTrade === "number" &&
+    Number.isFinite(order.perTrade) &&
+    order.perTrade > 1
+  );
+}
+
+export function getOrderPerTrade(order: Pick<Order, "perTrade">): number {
+  return isBulkOrder(order) ? Math.floor(order.perTrade as number) : 1;
+}
+
+export function getOrderTradeTotal(
+  order: Pick<Order, "platinum" | "perTrade">,
+): number {
+  return order.platinum * getOrderPerTrade(order);
+}
+
+export function formatOrderAttrTags(
+  order: Pick<Order, "rank" | "subtype" | "amberStars" | "cyanStars">,
+): string[] {
+  const tags: string[] = [];
+  if (typeof order.rank === "number" && Number.isFinite(order.rank)) {
+    tags.push(`R${order.rank}`);
+  }
+  if (typeof order.subtype === "string" && order.subtype.trim().length > 0) {
+    tags.push(order.subtype.trim());
+  }
+  const hasAmber =
+    typeof order.amberStars === "number" && Number.isFinite(order.amberStars);
+  const hasCyan =
+    typeof order.cyanStars === "number" && Number.isFinite(order.cyanStars);
+  if (hasAmber || hasCyan) {
+    tags.push(`${hasAmber ? order.amberStars : 0}A ${hasCyan ? order.cyanStars : 0}C`);
+  }
+  return tags;
 }
 
 export function getItemName(item: ItemShort): string {
   return item.i18n?.en?.name ?? item.slug.replace(/_/g, " ");
 }
 
-export function getItemThumbUrl(item?: ItemShort): string | null {
+export function getItemAssetPaths(item?: ItemShort | null): {
+  thumb: string | null;
+  icon: string | null;
+} {
+  return {
+    thumb: item?.i18n?.en?.thumb ?? null,
+    icon: item?.i18n?.en?.icon ?? null,
+  };
+}
+
+export function getItemThumbUrl(item?: ItemShort | null): string | null {
   const thumb = item?.i18n?.en?.thumb ?? item?.i18n?.en?.icon;
   if (!thumb) return null;
   if (thumb.startsWith("http://") || thumb.startsWith("https://")) {
@@ -83,11 +163,46 @@ export function searchItems(
   return [...exactOrPrefix, ...nameSubstring, ...slugOrTag].slice(0, limit);
 }
 
+const searchCacheByItems = new WeakMap<ItemShort[], Map<string, ItemShort[]>>();
+const MAX_SEARCH_CACHE_ENTRIES = 100;
+
+export function searchItemsCached(
+  items: ItemShort[],
+  query: string,
+  favorites: string[],
+  limit = 40,
+): ItemShort[] {
+  let cache = searchCacheByItems.get(items);
+  if (!cache) {
+    cache = new Map();
+    searchCacheByItems.set(items, cache);
+  }
+  const key = `${query.trim().toLowerCase()}|${favorites.join(",")}|${limit}`;
+  const hit = cache.get(key);
+  if (hit) {
+    return hit;
+  }
+  const result = searchItems(items, query, favorites, limit);
+  if (cache.size >= MAX_SEARCH_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) {
+      cache.delete(oldestKey);
+    }
+  }
+  cache.set(key, result);
+  return result;
+}
+
 export function filterAndSortOrders(
   orders: OrderWithUser[],
   opts: OrderFilterOptions,
 ): OrderWithUser[] {
   const statusFilter = opts.statusFilter ?? "ingame";
+  const bulkFilter = opts.bulkFilter ?? "all";
+  const sortBy: OrderSortField = opts.sortBy ?? "price";
+  const sortDir: SortDirection =
+    opts.sortDir ?? (opts.orderType === "sell" ? "asc" : "desc");
+  const dirMult = sortDir === "asc" ? 1 : -1;
 
   const filtered = orders.filter((order) => {
     if (!order.visible) return false;
@@ -96,6 +211,9 @@ export function filterAndSortOrders(
     const status = order.user.status;
     if (statusFilter === "ingame" && status !== "ingame") return false;
     if (statusFilter === "online+" && status === "invisible") return false;
+
+    if (bulkFilter === "single" && isBulkOrder(order)) return false;
+    if (bulkFilter === "bulk" && !isBulkOrder(order)) return false;
 
     if (opts.rank !== undefined && order.rank !== opts.rank) return false;
     if (opts.subtype !== undefined && opts.subtype !== "" && order.subtype !== opts.subtype) {
@@ -111,10 +229,41 @@ export function filterAndSortOrders(
     return true;
   });
 
+  const tieBreakPrice = (a: OrderWithUser, b: OrderWithUser) =>
+    opts.orderType === "sell" ? a.platinum - b.platinum : b.platinum - a.platinum;
+
   return filtered.sort((a, b) => {
-    if (opts.orderType === "sell") {
-      return a.platinum - b.platinum;
+    let cmp = 0;
+    switch (sortBy) {
+      case "price":
+        cmp = (a.platinum - b.platinum) * dirMult;
+        break;
+      case "quantity":
+        cmp = (a.quantity - b.quantity) * dirMult;
+        break;
+      case "reputation":
+        cmp = (a.user.reputation - b.user.reputation) * dirMult;
+        break;
+      case "status":
+        cmp = (STATUS_WEIGHT[a.user.status] - STATUS_WEIGHT[b.user.status]) * dirMult;
+        break;
+      case "rank": {
+        const aHas = typeof a.rank === "number" && Number.isFinite(a.rank);
+        const bHas = typeof b.rank === "number" && Number.isFinite(b.rank);
+        if (aHas && bHas) {
+          cmp = ((a.rank as number) - (b.rank as number)) * dirMult;
+        } else if (aHas !== bHas) {
+          cmp = aHas ? -1 : 1;
+        }
+        break;
+      }
     }
-    return b.platinum - a.platinum;
+
+    if (cmp !== 0) return cmp;
+    const priceTie = tieBreakPrice(a, b);
+    if (priceTie !== 0) return priceTie;
+    const statusTie = STATUS_WEIGHT[a.user.status] - STATUS_WEIGHT[b.user.status];
+    if (statusTie !== 0) return statusTie;
+    return b.user.reputation - a.user.reputation;
   });
 }

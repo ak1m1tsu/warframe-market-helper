@@ -4,12 +4,15 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import {
   WFM_EVENTS,
   type AppErrorPayload,
+  type AppLogEntry,
   type AuthSessionInfo,
   type CreateOrderRequest,
+  type ImageCacheStats,
   type ItemsResponse,
   type MarketCheckResult,
   type Order,
   type OrderWithUser,
+  type ProxySettings,
   type Transaction,
   type UpdateOrderRequest,
   type UserStatus,
@@ -97,6 +100,60 @@ export function checkMarketForOrder(
   return invoke<MarketCheckResult>("check_market_for_order", {
     orderId,
     itemSlug,
+  });
+}
+
+export function getCachedImage(
+  thumbPath?: string | null,
+  iconPath?: string | null,
+): Promise<ArrayBuffer> {
+  return invoke<ArrayBuffer>("get_cached_image", {
+    thumbPath: thumbPath ?? null,
+    iconPath: iconPath ?? null,
+  });
+}
+
+export function getImageCacheStats(): Promise<ImageCacheStats> {
+  return invoke<ImageCacheStats>("get_image_cache_stats");
+}
+
+export function clearImageCache(): Promise<ImageCacheStats> {
+  return invoke<ImageCacheStats>("clear_image_cache");
+}
+
+export function getUiSettings(): Promise<string | null> {
+  return invoke<string | null>("get_ui_settings");
+}
+
+export function saveUiSettings(settingsJson: string): Promise<void> {
+  return invoke<void>("save_ui_settings", { settingsJson });
+}
+
+export function getAppLogs(): Promise<AppLogEntry[]> {
+  return invoke<AppLogEntry[]>("get_app_logs");
+}
+
+export function clearAppLogs(): Promise<void> {
+  return invoke<void>("clear_app_logs");
+}
+
+export function reconnectWs(): Promise<void> {
+  return invoke<void>("reconnect_ws");
+}
+
+export function getProxySettings(): Promise<ProxySettings> {
+  return invoke<ProxySettings>("get_proxy_settings");
+}
+
+export function setProxySettings(settings: ProxySettings): Promise<ProxySettings> {
+  return invoke<ProxySettings>("set_proxy_settings", { settings });
+}
+
+export function onAppLog(
+  handler: (entry: AppLogEntry) => void,
+): Promise<UnlistenFn> {
+  return listen<AppLogEntry>(WFM_EVENTS.APP_LOG, (event) => {
+    handler(event.payload);
   });
 }
 

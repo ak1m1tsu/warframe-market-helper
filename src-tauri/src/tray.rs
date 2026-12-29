@@ -115,6 +115,10 @@ pub fn setup_tray(app: &App) -> Result<(), AppError> {
                         if let Some(state) = handle.try_state::<AppState>() {
                             if state.token.read().await.is_some() {
                                 *state.status.write().await = target;
+                                state.logger.info(
+                                    "tray",
+                                    format!("Status changed via tray to {}", target.as_str()),
+                                );
                                 state.ws.set_status(target);
                                 sync_tray_status(&handle, target, true);
                                 let _ = handle.emit("wfm:status-changed", target);

@@ -1,15 +1,21 @@
+use std::sync::Arc;
+
 use chrono::Utc;
 use tauri::{AppHandle, Emitter, State};
+use tokio::sync::Mutex;
 
 use crate::error::AppError;
+use crate::logger::LogEntry;
 use crate::state::{handle_auth_expired, AppState};
 use crate::storage;
 use crate::tray;
-use crate::wfm::http::{compute_market_check, normalize_token};
+use crate::wfm::http::{compute_market_check, normalize_asset_path, normalize_token};
 use crate::wfm::models::{
-    AuthSessionInfo, CreateOrderRequest, ItemsCache, ItemsResponse, MarketCheckResult, Order,
-    OrderWithUser, Transaction, UpdateOrderRequest, UserStatus,
+    AuthSessionInfo, CreateOrderRequest, ImageCacheStats, ItemsCache, ItemsResponse,
+    MarketCheckResult, Order, OrderWithUser, ProxyMode, ProxySettings, Transaction,
+    UpdateOrderRequest, UserStatus,
 };
+use crate::wfm::ws::validate_and_normalize_proxy_url;
 
 async fn require_token(state: &AppState) -> Result<String, AppError> {
     state
@@ -50,13 +56,24 @@ async fn complete_sign_in(
         return Err(AppError::Validation("Token cannot be empty".to_string()));
     }
 
-    let user = state.http.get_me(&token).await?;
+    let user = match state.http.get_me(&token).await {
+        Ok(u) => u,
+        Err(err) => {
+            state
+                .logger
+                .error("auth", format!("Sign-in failed fetching profile: {err}"));
+            return Err(err);
+        }
+    };
     storage::save_token(&token)?;
 
     *state.token.write().await = Some(token.clone());
     *state.user.write().await = Some(user.clone());
     *state.status.write().await = UserStatus::Invisible;
 
+    state
+        .logger
+        .info("auth", format!("Signed in as {}", user.ingame_name));
     tray::sync_tray_status(app, UserStatus::Invisible, true);
     state.ws.set_status(UserStatus::Invisible);
     state.ws.connect(token);
@@ -76,6 +93,7 @@ pub async fn bootstrap_session(
     state: State<'_, AppState>,
 ) -> Result<AuthSessionInfo, AppError> {
     let Some(raw_token) = storage::load_token().ok().flatten() else {
+        state.logger.info("auth", "No saved session found");
         tray::sync_tray_status(&app, UserStatus::Invisible, false);
         return Ok(unauthenticated_session(&state).await);
     };
@@ -94,6 +112,9 @@ pub async fn bootstrap_session(
             *state.status.write().await = UserStatus::Invisible;
 
             let _ = storage::save_token(&token);
+            state
+                .logger
+                .info("auth", format!("Restored session for {}", user.ingame_name));
             tray::sync_tray_status(&app, UserStatus::Invisible, true);
             state.ws.set_status(UserStatus::Invisible);
             state.ws.connect(token);
@@ -107,10 +128,16 @@ pub async fn bootstrap_session(
             })
         }
         Err(AppError::Auth(_)) => {
+            state.logger.warn("auth", "Saved session token expired");
             handle_auth_expired(&app, &state).await;
             Ok(unauthenticated_session(&state).await)
         }
-        Err(err) => Err(err),
+        Err(err) => {
+            state
+                .logger
+                .error("auth", format!("Failed restoring session: {err}"));
+            Err(err)
+        }
     }
 }
 
@@ -128,10 +155,19 @@ pub async fn sign_in_password(
     }
 
     let device_id = storage::load_or_create_device_id(&state.data_dir)?;
-    let raw_token = state
+    let raw_token = match state
         .http
         .signin_v1(email.trim(), &password, &device_id)
-        .await?;
+        .await
+    {
+        Ok(t) => t,
+        Err(err) => {
+            state
+                .logger
+                .error("auth", format!("Password sign-in failed: {err}"));
+            return Err(err);
+        }
+    };
     complete_sign_in(&app, &state, raw_token).await
 }
 
@@ -151,6 +187,7 @@ pub async fn sign_out(app: AppHandle, state: State<'_, AppState>) -> Result<(), 
     *state.status.write().await = UserStatus::Invisible;
     let _ = storage::clear_token();
     state.ws.disconnect();
+    state.logger.info("auth", "Signed out");
     tray::sync_tray_status(&app, UserStatus::Invisible, false);
     let _ = app.emit("wfm:status-changed", UserStatus::Invisible);
     Ok(())
@@ -164,6 +201,9 @@ pub async fn set_status(
 ) -> Result<UserStatus, AppError> {
     let _ = require_token(&state).await?;
     *state.status.write().await = status;
+    state
+        .logger
+        .info("status", format!("Status changed to {}", status.as_str()));
     state.ws.set_status(status);
     tray::sync_tray_status(&app, status, true);
     let _ = app.emit("wfm:status-changed", status);
@@ -179,6 +219,10 @@ pub async fn get_items(
     if !force_refresh {
         if let Some(cache) = state.items_cache.read().await.as_ref() {
             if storage::is_cache_fresh(cache, now) {
+                state.logger.debug(
+                    "catalog",
+                    format!("Loaded {} items from cache", cache.items.len()),
+                );
                 return Ok(ItemsResponse {
                     items: cache.items.clone(),
                     fetched_at_unix: cache.fetched_at_unix,
@@ -188,7 +232,18 @@ pub async fn get_items(
         }
     }
 
-    let items = state.http.get_items().await?;
+    let items = match state.http.get_items().await {
+        Ok(list) => list,
+        Err(err) => {
+            state
+                .logger
+                .error("catalog", format!("Failed fetching item catalog: {err}"));
+            return Err(err);
+        }
+    };
+    state
+        .logger
+        .info("catalog", format!("Fetched {} items from API", items.len()));
     let cache = ItemsCache {
         fetched_at_unix: now,
         items: items.clone(),
@@ -228,7 +283,21 @@ pub async fn get_item_orders(
     state: State<'_, AppState>,
     slug: String,
 ) -> Result<Vec<OrderWithUser>, AppError> {
-    state.http.get_item_orders(&slug).await
+    match state.http.get_item_orders(&slug).await {
+        Ok(orders) => {
+            state.logger.debug(
+                "market",
+                format!("Fetched {} orders for {slug}", orders.len()),
+            );
+            Ok(orders)
+        }
+        Err(err) => {
+            state
+                .logger
+                .error("market", format!("Failed fetching orders for {slug}: {err}"));
+            Err(err)
+        }
+    }
 }
 
 #[tauri::command]
@@ -237,7 +306,16 @@ pub async fn get_my_orders(
     state: State<'_, AppState>,
 ) -> Result<Vec<Order>, AppError> {
     let token = require_token(&state).await?;
-    map_auth_error(&app, &state, state.http.get_my_orders(&token).await).await
+    let res = map_auth_error(&app, &state, state.http.get_my_orders(&token).await).await;
+    match &res {
+        Ok(orders) => state
+            .logger
+            .debug("orders", format!("Fetched {} personal orders", orders.len())),
+        Err(err) => state
+            .logger
+            .error("orders", format!("Failed fetching personal orders: {err}")),
+    }
+    res
 }
 
 #[tauri::command]
@@ -247,7 +325,16 @@ pub async fn create_order(
     req: CreateOrderRequest,
 ) -> Result<Order, AppError> {
     let token = require_token(&state).await?;
-    map_auth_error(&app, &state, state.http.create_order(&token, &req).await).await
+    let res = map_auth_error(&app, &state, state.http.create_order(&token, &req).await).await;
+    match &res {
+        Ok(order) => state
+            .logger
+            .info("orders", format!("Created order {}", order.id)),
+        Err(err) => state
+            .logger
+            .error("orders", format!("Failed creating order: {err}")),
+    }
+    res
 }
 
 #[tauri::command]
@@ -258,12 +345,19 @@ pub async fn update_order(
     req: UpdateOrderRequest,
 ) -> Result<Order, AppError> {
     let token = require_token(&state).await?;
-    map_auth_error(
+    let res = map_auth_error(
         &app,
         &state,
         state.http.update_order(&token, &id, &req).await,
     )
-    .await
+    .await;
+    match &res {
+        Ok(_) => state.logger.info("orders", format!("Updated order {id}")),
+        Err(err) => state
+            .logger
+            .error("orders", format!("Failed updating order {id}: {err}")),
+    }
+    res
 }
 
 #[tauri::command]
@@ -274,12 +368,21 @@ pub async fn close_order(
     quantity: u32,
 ) -> Result<Transaction, AppError> {
     let token = require_token(&state).await?;
-    map_auth_error(
+    let res = map_auth_error(
         &app,
         &state,
         state.http.close_order(&token, &id, quantity).await,
     )
-    .await
+    .await;
+    match &res {
+        Ok(_) => state
+            .logger
+            .info("orders", format!("Closed {quantity} unit(s) of order {id}")),
+        Err(err) => state
+            .logger
+            .error("orders", format!("Failed closing order {id}: {err}")),
+    }
+    res
 }
 
 #[tauri::command]
@@ -289,7 +392,14 @@ pub async fn delete_order(
     id: String,
 ) -> Result<(), AppError> {
     let token = require_token(&state).await?;
-    map_auth_error(&app, &state, state.http.delete_order(&token, &id).await).await
+    let res = map_auth_error(&app, &state, state.http.delete_order(&token, &id).await).await;
+    match &res {
+        Ok(()) => state.logger.info("orders", format!("Deleted order {id}")),
+        Err(err) => state
+            .logger
+            .error("orders", format!("Failed deleting order {id}: {err}")),
+    }
+    res
 }
 
 #[tauri::command]
@@ -309,9 +419,172 @@ pub async fn check_market_for_order(
     let all_orders = state.http.get_item_orders(&item_slug).await?;
     let my_user_id = state.user.read().await.as_ref().map(|u| u.id.clone());
 
-    Ok(compute_market_check(
-        my_order,
-        &all_orders,
-        my_user_id.as_deref(),
-    ))
+    let result = compute_market_check(my_order, &all_orders, my_user_id.as_deref());
+    state.logger.info(
+        "market",
+        format!(
+            "Checked market for {item_slug} ({} competitors)",
+            result.competitors.len()
+        ),
+    );
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn get_cached_image(
+    state: State<'_, AppState>,
+    thumb_path: Option<String>,
+    icon_path: Option<String>,
+) -> Result<tauri::ipc::Response, AppError> {
+    let mut candidates = Vec::new();
+    for raw in [thumb_path, icon_path].into_iter().flatten() {
+        if let Some(norm) = normalize_asset_path(&raw) {
+            if !candidates.contains(&norm) {
+                candidates.push(norm);
+            }
+        }
+    }
+
+    if candidates.is_empty() {
+        return Err(AppError::Validation("No valid image path provided".to_string()));
+    }
+
+    let mut last_err: Option<AppError> = None;
+    for candidate in candidates {
+        if let Ok(Some(bytes)) = storage::read_cached_image(&state.data_dir, &candidate) {
+            return Ok(tauri::ipc::Response::new(bytes));
+        }
+
+        let lock: Arc<Mutex<()>> = {
+            let mut map = state.image_locks.lock().await;
+            map.entry(candidate.clone())
+                .or_insert_with(|| Arc::new(Mutex::new(())))
+                .clone()
+        };
+
+        let _guard = lock.lock().await;
+        if let Ok(Some(bytes)) = storage::read_cached_image(&state.data_dir, &candidate) {
+            return Ok(tauri::ipc::Response::new(bytes));
+        }
+
+        match state.http.fetch_asset_bytes(&candidate).await {
+            Ok(bytes) => {
+                let _ = storage::write_cached_image(&state.data_dir, &candidate, &bytes);
+                return Ok(tauri::ipc::Response::new(bytes));
+            }
+            Err(err) => {
+                state
+                    .logger
+                    .warn("image", format!("Failed fetching asset {candidate}: {err}"));
+                last_err = Some(err);
+            }
+        }
+    }
+
+    Err(last_err.unwrap_or_else(|| AppError::Api {
+        status: 404,
+        message: "Image could not be loaded".to_string(),
+    }))
+}
+
+#[tauri::command]
+pub async fn get_image_cache_stats(
+    state: State<'_, AppState>,
+) -> Result<ImageCacheStats, AppError> {
+    storage::get_image_cache_stats(&state.data_dir)
+}
+
+#[tauri::command]
+pub async fn clear_image_cache(
+    state: State<'_, AppState>,
+) -> Result<ImageCacheStats, AppError> {
+    let stats = storage::clear_image_cache(&state.data_dir)?;
+    state.logger.info("image", "Image cache cleared");
+    Ok(stats)
+}
+
+#[tauri::command]
+pub async fn get_ui_settings(
+    state: State<'_, AppState>,
+) -> Result<Option<String>, AppError> {
+    storage::load_ui_settings(&state.data_dir)
+}
+
+#[tauri::command]
+pub async fn save_ui_settings(
+    state: State<'_, AppState>,
+    settings_json: String,
+) -> Result<(), AppError> {
+    storage::save_ui_settings(&state.data_dir, &settings_json)
+}
+
+#[tauri::command]
+pub async fn get_app_logs(state: State<'_, AppState>) -> Result<Vec<LogEntry>, AppError> {
+    Ok(state.logger.list())
+}
+
+#[tauri::command]
+pub async fn clear_app_logs(state: State<'_, AppState>) -> Result<(), AppError> {
+    state.logger.clear();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn reconnect_ws(state: State<'_, AppState>) -> Result<(), AppError> {
+    if state.token.read().await.is_none() {
+        state
+            .logger
+            .warn("ws", "Reconnect requested while not signed in");
+        return Err(AppError::Auth("Not signed in".to_string()));
+    }
+    state.ws.reconnect();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_proxy_settings(state: State<'_, AppState>) -> Result<ProxySettings, AppError> {
+    Ok(state.proxy_settings.read().await.clone())
+}
+
+#[tauri::command]
+pub async fn set_proxy_settings(
+    state: State<'_, AppState>,
+    settings: ProxySettings,
+) -> Result<ProxySettings, AppError> {
+    let (normalized, log_desc) = match settings.mode {
+        ProxyMode::Custom => {
+            let (norm_url, redacted) =
+                validate_and_normalize_proxy_url(&settings.url).map_err(AppError::Validation)?;
+            (
+                ProxySettings {
+                    mode: ProxyMode::Custom,
+                    url: norm_url,
+                },
+                format!("custom ({redacted})"),
+            )
+        }
+        ProxyMode::Direct => (
+            ProxySettings {
+                mode: ProxyMode::Direct,
+                url: settings.url.trim().to_string(),
+            },
+            "direct".to_string(),
+        ),
+        ProxyMode::System => (
+            ProxySettings {
+                mode: ProxyMode::System,
+                url: settings.url.trim().to_string(),
+            },
+            "system".to_string(),
+        ),
+    };
+
+    state.http.apply_proxy(&normalized)?;
+    storage::save_proxy_settings(&state.data_dir, &normalized)?;
+    *state.proxy_settings.write().await = normalized.clone();
+    state.ws.set_proxy(normalized.clone());
+    state
+        .logger
+        .info("network", format!("Proxy settings updated: {log_desc}"));
+    Ok(normalized)
 }

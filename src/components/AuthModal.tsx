@@ -62,16 +62,19 @@ export function AuthModal({
       aria-modal="true"
       aria-label="Sign in to warframe.market"
     >
-      <div className="w-full max-w-md rounded-xl border border-[#263147] bg-[#121826] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[#263147] px-4 py-3">
-          <h2 className="text-sm font-semibold text-slate-100">
+      <div
+        style={{ borderRadius: "var(--ui-radius)" }}
+        className="w-full max-w-md border border-border bg-surface shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-border px-4 py-3">
+          <h2 className="text-base font-semibold text-foreground">
             Sign in to warframe.market
           </h2>
           <button
             type="button"
             onClick={onClose}
             disabled={busy}
-            className="rounded p-1 text-slate-400 transition-colors hover:bg-[#1a2335] hover:text-slate-100"
+            className="rounded p-1 text-muted transition-colors hover:bg-elevated hover:text-foreground"
             aria-label="Close modal"
           >
             <X className="h-4 w-4" />
@@ -79,7 +82,10 @@ export function AuthModal({
         </div>
 
         <div className="px-4 pt-3">
-          <div className="flex gap-1 rounded-md border border-[#263147] bg-[#0b0f17] p-0.5">
+          <div
+            style={{ borderRadius: "var(--ui-radius)" }}
+            className="flex gap-1 border border-border bg-canvas p-1"
+          >
             <button
               type="button"
               onClick={() => {
@@ -88,11 +94,11 @@ export function AuthModal({
               }}
               className={`flex flex-1 items-center justify-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium transition-colors ${
                 mode === "password"
-                  ? "bg-[#1a2335] text-[#d4af37]"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-elevated text-gold"
+                  : "text-muted hover:text-foreground"
               }`}
             >
-              <Mail className="h-3.5 w-3.5" />
+              <Mail className="h-4 w-4" />
               Email &amp; Password
             </button>
             <button
@@ -103,21 +109,21 @@ export function AuthModal({
               }}
               className={`flex flex-1 items-center justify-center gap-1.5 rounded px-2 py-1.5 text-xs font-medium transition-colors ${
                 mode === "token"
-                  ? "bg-[#1a2335] text-[#d4af37]"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-elevated text-gold"
+                  : "text-muted hover:text-foreground"
               }`}
             >
-              <KeyRound className="h-3.5 w-3.5" />
+              <KeyRound className="h-4 w-4" />
               Paste JWT
             </button>
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-3 p-4">
+        <form onSubmit={handleSubmit} className="space-y-3.5 p-4">
           {mode === "password" ? (
             <>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-300">
+                <label className="mb-1 block text-xs font-medium text-muted">
                   Email
                 </label>
                 <input
@@ -127,11 +133,12 @@ export function AuthModal({
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="tenno@example.com"
                   disabled={busy}
-                  className="w-full rounded-md border border-[#263147] bg-[#0b0f17] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-[#38bdf8]"
+                  style={{ borderRadius: "var(--ui-radius)" }}
+                  className="w-full border border-border bg-canvas px-3 py-2 text-sm text-foreground placeholder-muted outline-none focus:border-cyan"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-300">
+                <label className="mb-1 block text-xs font-medium text-muted">
                   Password
                 </label>
                 <input
@@ -141,13 +148,14 @@ export function AuthModal({
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
                   disabled={busy}
-                  className="w-full rounded-md border border-[#263147] bg-[#0b0f17] px-3 py-2 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-[#38bdf8]"
+                  style={{ borderRadius: "var(--ui-radius)" }}
+                  className="w-full border border-border bg-canvas px-3 py-2 text-sm text-foreground placeholder-muted outline-none focus:border-cyan"
                 />
               </div>
             </>
           ) : (
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-300">
+              <label className="mb-1 block text-xs font-medium text-muted">
                 warframe.market JWT Cookie
               </label>
               <textarea
@@ -156,27 +164,34 @@ export function AuthModal({
                 onChange={(e) => setToken(e.target.value)}
                 placeholder="Paste your JWT value from browser cookies (JWT=...)"
                 disabled={busy}
-                className="w-full resize-none rounded-md border border-[#263147] bg-[#0b0f17] px-3 py-2 font-mono text-[11px] text-slate-100 placeholder-slate-500 outline-none focus:border-[#38bdf8]"
+                style={{ borderRadius: "var(--ui-radius)" }}
+                className="w-full resize-none border border-border bg-canvas px-3 py-2 font-mono text-xs text-foreground placeholder-muted outline-none focus:border-cyan"
               />
-              <p className="mt-1 text-[11px] text-slate-400">
+              <p className="mt-1.5 text-xs text-muted">
                 Tip: Copy only the token value stored in the{" "}
-                <code className="rounded bg-[#1a2335] px-1 text-[#38bdf8]">JWT</code>{" "}
+                <code className="rounded bg-elevated px-1 text-cyan">JWT</code>{" "}
                 cookie. Your token is stored securely by the OS keyring.
               </p>
             </div>
           )}
 
-          <div className="flex items-start gap-2 rounded-md border border-[#263147] bg-[#0b0f17]/70 px-2.5 py-2 text-[11px] text-slate-400">
-            <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#d4af37]" />
+          <div
+            style={{ borderRadius: "var(--ui-radius)" }}
+            className="flex items-start gap-2 border border-border bg-canvas/70 px-3 py-2 text-xs text-muted"
+          >
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-gold" />
             <span>
               For safety, startup always sets your trader status to{" "}
-              <strong className="text-slate-200">Invisible</strong> until you
+              <strong className="text-foreground">Invisible</strong> until you
               switch it manually.
             </span>
           </div>
 
           {displayError && (
-            <div className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+            <div
+              style={{ borderRadius: "var(--ui-radius)" }}
+              className="border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200"
+            >
               {displayError}
             </div>
           )}
@@ -186,14 +201,16 @@ export function AuthModal({
               type="button"
               onClick={onClose}
               disabled={busy}
-              className="rounded-md border border-[#263147] px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:bg-[#1a2335]"
+              style={{ borderRadius: "var(--ui-radius)" }}
+              className="border border-border px-3.5 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-elevated hover:text-foreground"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={busy}
-              className="flex items-center gap-1.5 rounded-md bg-[#d4af37] px-3.5 py-1.5 text-xs font-semibold text-[#0b0f17] transition-opacity hover:opacity-90 disabled:opacity-60"
+              style={{ borderRadius: "var(--ui-radius)" }}
+              className="flex items-center gap-1.5 bg-gold px-4 py-1.5 text-xs font-semibold text-canvas transition-opacity hover:opacity-90 disabled:opacity-60"
             >
               {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               Sign In

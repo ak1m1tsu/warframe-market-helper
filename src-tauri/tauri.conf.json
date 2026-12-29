@@ -14,10 +14,10 @@
       {
         "label": "main",
         "title": "Warframe Market Helper",
-        "width": 980,
-        "height": 740,
-        "minWidth": 740,
-        "minHeight": 560,
+        "width": 1160,
+        "height": 820,
+        "minWidth": 820,
+        "minHeight": 620,
         "resizable": true,
         "backgroundColor": "#0b0f17"
       }
