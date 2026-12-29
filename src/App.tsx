@@ -494,7 +494,12 @@ export function App() {
       const created = await ipc.createOrder(req);
       setMyOrders((prev) => [created, ...prev]);
       setNewOrderOpen(false);
-      pushToast("Order created.", "success");
+      pushToast(
+        created.perTrade && created.perTrade > 1
+          ? "Bulk order created."
+          : "Order created.",
+        "success",
+      );
     } catch (err) {
       setNewOrderError(ipc.formatIpcError(err));
     } finally {

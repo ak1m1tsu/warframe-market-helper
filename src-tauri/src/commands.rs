@@ -338,13 +338,21 @@ pub async fn create_order(
     req: CreateOrderRequest,
 ) -> Result<Order, AppError> {
     let token = require_token(&state).await?;
+    req.validate().map_err(AppError::Validation)?;
     let res = map_auth_error(&app, &state, state.http.create_order(&token, &req).await).await;
     match &res {
         Ok(order) => {
             state.my_orders.write().await.insert(0, order.clone());
-            state
-                .logger
-                .info("orders", format!("Created order {}", order.id));
+            if let Some(per_trade) = order.per_trade.filter(|&p| p > 1) {
+                state.logger.info(
+                    "orders",
+                    format!("Created bulk order {} (perTrade={per_trade})", order.id),
+                );
+            } else {
+                state
+                    .logger
+                    .info("orders", format!("Created order {}", order.id));
+            }
         }
         Err(err) => state
             .logger

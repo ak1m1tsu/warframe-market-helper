@@ -1,6 +1,6 @@
-import { useMemo, useState, type FormEvent } from "react";
-import { Loader2, Search, X } from "lucide-react";
-import type { CreateOrderRequest, ItemShort, OrderType } from "../types/wfm";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { AlertTriangle, Loader2, Search, X } from "lucide-react";
+import type { CreateOrderRequest, ItemShort } from "../types/wfm";
 import {
   getItemName,
   hasItemAmberStars,
@@ -10,6 +10,15 @@ import {
   hasItemSubtypes,
   searchItemsCached,
 } from "../lib/filters";
+import {
+  getBulkPreview,
+  getOrderSubmitLabel,
+  getOrderTypeFromMode,
+  isBulkOrderMode,
+  parseWholeNumber,
+  validateAndBuildCreateOrderRequest,
+  type OrderFormMode,
+} from "../lib/orderForm";
 import { ItemImage } from "./ItemImage";
 
 interface OrderFormModalProps {
@@ -33,16 +42,32 @@ export function OrderFormModal({
 }: OrderFormModalProps) {
   const [query, setQuery] = useState("");
   const [selectedItem, setSelectedItem] = useState<ItemShort | null>(null);
-  const [type, setType] = useState<OrderType>("sell");
+  const [mode, setMode] = useState<OrderFormMode>("sell");
   const [platinum, setPlatinum] = useState("10");
   const [quantity, setQuantity] = useState("1");
-  const [perTrade, setPerTrade] = useState("1");
+  const [perTrade, setPerTrade] = useState("2");
   const [visible, setVisible] = useState(true);
   const [rank, setRank] = useState("0");
   const [subtype, setSubtype] = useState("");
   const [amberStars, setAmberStars] = useState("0");
   const [cyanStars, setCyanStars] = useState("0");
   const [validationError, setValidationError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setSelectedItem(null);
+    setMode("sell");
+    setPlatinum("10");
+    setQuantity("1");
+    setPerTrade("2");
+    setVisible(true);
+    setRank("0");
+    setSubtype("");
+    setAmberStars("0");
+    setCyanStars("0");
+    setValidationError(null);
+  }, [open]);
 
   const matches = useMemo(
     () => searchItemsCached(items, query, favorites, 12),
@@ -56,22 +81,33 @@ export function OrderFormModal({
   const showSubtypes = hasItemSubtypes(selectedItem);
   const showAmber = hasItemAmberStars(selectedItem);
   const showCyan = hasItemCyanStars(selectedItem);
-  const showBulk = hasItemBulk(selectedItem);
+  const isBulk = isBulkOrderMode(mode);
+  const showBulkWarning = isBulk && selectedItem !== null && !hasItemBulk(selectedItem);
+  const parsedPerTrade = parseWholeNumber(perTrade);
+  const validPerTrade = parsedPerTrade !== null && parsedPerTrade >= 2 ? parsedPerTrade : 2;
+  const bulkPreview = isBulk ? getBulkPreview(platinum, quantity, perTrade) : null;
+  const orderTypeLabel = getOrderTypeFromMode(mode) === "sell" ? "Sell" : "Buy";
 
-  const platNumPreview = Number(platinum);
-  const qtyNumPreview = Number(quantity);
-  const perTradePreview = Number(perTrade);
-  const isBulkPreview =
-    showBulk &&
-    Number.isInteger(perTradePreview) &&
-    perTradePreview > 1 &&
-    Number.isInteger(platNumPreview) &&
-    platNumPreview >= 1;
+  function handleModeChange(nextMode: OrderFormMode) {
+    setMode(nextMode);
+    setValidationError(null);
+
+    if (isBulkOrderMode(nextMode) && !isBulkOrderMode(mode)) {
+      const currentPer = parseWholeNumber(perTrade);
+      const nextPerNum = currentPer !== null && currentPer >= 2 ? currentPer : 2;
+      if (currentPer === null || currentPer < 2) {
+        setPerTrade(String(nextPerNum));
+      }
+      const currentQty = parseWholeNumber(quantity);
+      if (currentQty === null || currentQty < nextPerNum) {
+        setQuantity(String(nextPerNum));
+      }
+    }
+  }
 
   function handleSelectItem(item: ItemShort) {
     setSelectedItem(item);
     setQuery("");
-    setPerTrade("1");
     setRank("0");
     setSubtype(item.subtypes?.[0] ?? "");
     setAmberStars("0");
@@ -83,57 +119,25 @@ export function OrderFormModal({
     e.preventDefault();
     setValidationError(null);
 
-    if (!selectedItem) {
-      setValidationError("Please select an item.");
-      return;
-    }
-
-    const platNum = Number(platinum);
-    const qtyNum = Number(quantity);
-    const perTradeNum = showBulk ? Number(perTrade) : 1;
-    if (!Number.isInteger(platNum) || platNum < 1) {
-      setValidationError("Platinum must be a whole number of at least 1.");
-      return;
-    }
-    if (!Number.isInteger(qtyNum) || qtyNum < 1) {
-      setValidationError("Quantity must be a whole number of at least 1.");
-      return;
-    }
-    if (showBulk && (!Number.isInteger(perTradeNum) || perTradeNum < 1)) {
-      setValidationError("Per Trade must be a whole number of at least 1.");
-      return;
-    }
-    if (showBulk && qtyNum < perTradeNum) {
-      setValidationError(`Quantity must be at least Per Trade (${perTradeNum}).`);
-      return;
-    }
-
-    const req: CreateOrderRequest = {
-      itemId: selectedItem.id,
-      type,
-      platinum: platNum,
-      quantity: qtyNum,
+    const result = validateAndBuildCreateOrderRequest({
+      selectedItem,
+      mode,
+      platinum,
+      quantity,
+      perTrade,
       visible,
-    };
+      rank,
+      subtype,
+      amberStars,
+      cyanStars,
+    });
 
-    if (showBulk && perTradeNum > 1) {
-      req.perTrade = perTradeNum;
-    }
-
-    if (showRank) {
-      req.rank = Number(rank);
-    }
-    if (showSubtypes && subtype) {
-      req.subtype = subtype;
-    }
-    if (showAmber) {
-      req.amberStars = Number(amberStars);
-    }
-    if (showCyan) {
-      req.cyanStars = Number(cyanStars);
+    if (!result.ok) {
+      setValidationError(result.error);
+      return;
     }
 
-    await onSubmit(req);
+    await onSubmit(result.request);
   }
 
   return (
@@ -162,7 +166,7 @@ export function OrderFormModal({
           </button>
         </div>
 
-        <form onSubmit={handleFormSubmit} className="space-y-3.5 p-4">
+        <form onSubmit={handleFormSubmit} noValidate className="space-y-3.5 p-4">
           {/* Item Selector */}
           <div>
             <label className="mb-1.5 block text-xs font-medium text-muted">
@@ -228,41 +232,98 @@ export function OrderFormModal({
             )}
           </div>
 
-          {/* Buy / Sell */}
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setType("sell")}
-              style={{ borderRadius: "var(--ui-radius)" }}
-              className={`border px-3 py-2 text-xs font-semibold transition-colors ${
-                type === "sell"
-                  ? "border-cyan/60 bg-cyan/15 text-cyan"
-                  : "border-border bg-canvas text-muted hover:text-foreground"
-              }`}
-            >
-              Sell Order
-            </button>
-            <button
-              type="button"
-              onClick={() => setType("buy")}
-              style={{ borderRadius: "var(--ui-radius)" }}
-              className={`border px-3 py-2 text-xs font-semibold transition-colors ${
-                type === "buy"
-                  ? "border-ingame/60 bg-ingame/15 text-[#86efac]"
-                  : "border-border bg-canvas text-muted hover:text-foreground"
-              }`}
-            >
-              Buy Order
-            </button>
+          {/* Order Mode: Sell / Buy / Bulk Sell / Bulk Buy */}
+          <div>
+            <span className="mb-1.5 block text-xs font-medium text-muted">
+              Order Mode
+            </span>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleModeChange("sell")}
+                aria-pressed={mode === "sell"}
+                style={{ borderRadius: "var(--ui-radius)" }}
+                className={`border px-3 py-2 text-xs font-semibold transition-colors ${
+                  mode === "sell"
+                    ? "border-cyan/60 bg-cyan/15 text-cyan"
+                    : "border-border bg-canvas text-muted hover:text-foreground"
+                }`}
+              >
+                Sell
+              </button>
+              <button
+                type="button"
+                onClick={() => handleModeChange("buy")}
+                aria-pressed={mode === "buy"}
+                style={{ borderRadius: "var(--ui-radius)" }}
+                className={`border px-3 py-2 text-xs font-semibold transition-colors ${
+                  mode === "buy"
+                    ? "border-ingame/60 bg-ingame/15 text-[#86efac]"
+                    : "border-border bg-canvas text-muted hover:text-foreground"
+                }`}
+              >
+                Buy
+              </button>
+              <button
+                type="button"
+                onClick={() => handleModeChange("bulk_sell")}
+                aria-pressed={mode === "bulk_sell"}
+                style={{ borderRadius: "var(--ui-radius)" }}
+                className={`flex items-center justify-center gap-1.5 border px-3 py-2 text-xs font-semibold transition-colors ${
+                  mode === "bulk_sell"
+                    ? "border-gold/70 bg-cyan/15 text-cyan"
+                    : "border-border bg-canvas text-muted hover:text-foreground"
+                }`}
+              >
+                <span>Bulk Sell</span>
+                <span className="rounded bg-gold/20 px-1 py-0.5 text-[10px] font-bold uppercase text-gold">
+                  Bulk
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleModeChange("bulk_buy")}
+                aria-pressed={mode === "bulk_buy"}
+                style={{ borderRadius: "var(--ui-radius)" }}
+                className={`flex items-center justify-center gap-1.5 border px-3 py-2 text-xs font-semibold transition-colors ${
+                  mode === "bulk_buy"
+                    ? "border-gold/70 bg-ingame/15 text-[#86efac]"
+                    : "border-border bg-canvas text-muted hover:text-foreground"
+                }`}
+              >
+                <span>Bulk Buy</span>
+                <span className="rounded bg-gold/20 px-1 py-0.5 text-[10px] font-bold uppercase text-gold">
+                  Bulk
+                </span>
+              </button>
+            </div>
           </div>
 
-          {/* Platinum + Quantity (+ Per Trade for bulk-tradable items) */}
-          <div className={`grid gap-3 ${showBulk ? "grid-cols-3" : "grid-cols-2"}`}>
+          {showBulkWarning && (
+            <div
+              role="note"
+              style={{ borderRadius: "var(--ui-radius)" }}
+              className="flex items-start gap-2 border border-gold/40 bg-gold/10 px-3 py-2 text-xs text-amber-200"
+            >
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gold" />
+              <span>
+                This item is not marked as bulk-tradable in the catalog.
+                Warframe.market may reject this bulk order.
+              </span>
+            </div>
+          )}
+
+          {/* Platinum + (Per Trade + Total Qty for bulk) or (Quantity for single) */}
+          <div className={`grid gap-3 ${isBulk ? "grid-cols-3" : "grid-cols-2"}`}>
             <div>
-              <label className="mb-1 block text-xs font-medium text-muted">
-                {showBulk ? "Platinum (each)" : "Platinum"}
+              <label
+                htmlFor="order-platinum"
+                className="mb-1 block text-xs font-medium text-muted"
+              >
+                {isBulk ? "Platinum (each)" : "Platinum"}
               </label>
               <input
+                id="order-platinum"
                 type="number"
                 min={1}
                 step={1}
@@ -272,28 +333,18 @@ export function OrderFormModal({
                 className="w-full border border-border bg-canvas px-3 py-2 font-mono text-sm text-gold outline-none focus:border-cyan"
               />
             </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-muted">
-                Quantity
-              </label>
-              <input
-                type="number"
-                min={1}
-                step={1}
-                value={quantity}
-                onChange={(e) => setQuantity(e.target.value)}
-                style={{ borderRadius: "var(--ui-radius)" }}
-                className="w-full border border-border bg-canvas px-3 py-2 font-mono text-sm text-foreground outline-none focus:border-cyan"
-              />
-            </div>
-            {showBulk && (
+            {isBulk && (
               <div>
-                <label className="mb-1 block text-xs font-medium text-muted">
-                  Per Trade (Bulk)
+                <label
+                  htmlFor="order-per-trade"
+                  className="mb-1 block text-xs font-medium text-muted"
+                >
+                  Per Trade
                 </label>
                 <input
+                  id="order-per-trade"
                   type="number"
-                  min={1}
+                  min={2}
                   step={1}
                   value={perTrade}
                   onChange={(e) => setPerTrade(e.target.value)}
@@ -302,18 +353,63 @@ export function OrderFormModal({
                 />
               </div>
             )}
+            <div>
+              <label
+                htmlFor="order-quantity"
+                className="mb-1 block text-xs font-medium text-muted"
+              >
+                {isBulk ? "Total Qty" : "Quantity"}
+              </label>
+              <input
+                id="order-quantity"
+                type="number"
+                min={isBulk ? validPerTrade : 1}
+                step={isBulk ? validPerTrade : 1}
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
+                style={{ borderRadius: "var(--ui-radius)" }}
+                className="w-full border border-border bg-canvas px-3 py-2 font-mono text-sm text-foreground outline-none focus:border-cyan"
+              />
+            </div>
           </div>
 
-          {isBulkPreview && (
+          {bulkPreview && (
             <div
               style={{ borderRadius: "var(--ui-radius)" }}
-              className="border border-gold/40 bg-gold/10 px-3 py-2 text-xs text-gold"
+              className="space-y-1.5 border border-gold/40 bg-gold/10 px-3 py-2 text-xs text-gold"
             >
-              Bulk trade: <span className="font-mono font-semibold">{perTradePreview} × {platNumPreview}p = {perTradePreview * platNumPreview}p</span> per trade
-              {Number.isInteger(qtyNumPreview) && qtyNumPreview >= perTradePreview && (
-                <span className="text-foreground/80">
-                  {" "}• {Math.floor(qtyNumPreview / perTradePreview)} full trade(s)
-                </span>
+              <div>
+                Bulk {orderTypeLabel}:{" "}
+                <span className="font-mono font-semibold">
+                  {bulkPreview.perTrade} × {bulkPreview.unitPrice}p ={" "}
+                  {bulkPreview.tradeTotal}p
+                </span>{" "}
+                per trade
+                {bulkPreview.isMultiple && (
+                  <span className="text-foreground/80">
+                    {" "}
+                    • {bulkPreview.fullTrades} trade(s) ({bulkPreview.totalQty}{" "}
+                    total)
+                  </span>
+                )}
+              </div>
+              {!bulkPreview.isMultiple && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-amber-200">
+                  <span>
+                    Total Qty must be a multiple of {bulkPreview.perTrade}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuantity(String(bulkPreview.suggestedQty));
+                      setValidationError(null);
+                    }}
+                    style={{ borderRadius: "var(--ui-radius)" }}
+                    className="border border-gold/50 bg-gold/20 px-2 py-0.5 font-mono text-[11px] font-semibold text-gold transition-colors hover:bg-gold/30"
+                  >
+                    Set {bulkPreview.suggestedQty}
+                  </button>
+                </div>
               )}
             </div>
           )}
@@ -436,7 +532,7 @@ export function OrderFormModal({
               className="flex items-center gap-1.5 bg-gold px-4 py-1.5 text-xs font-semibold text-canvas transition-opacity hover:opacity-90 disabled:opacity-60"
             >
               {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              Create Order
+              {getOrderSubmitLabel(mode)}
             </button>
           </div>
         </form>

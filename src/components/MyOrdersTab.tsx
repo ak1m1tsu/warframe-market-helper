@@ -184,6 +184,14 @@ export function MyOrdersTab({
       return;
     }
 
+    if (supportsBulk && perTrade > 1 && qty % perTrade !== 0) {
+      onNotify(
+        `Quantity (${qty}) must be a multiple of Per Trade (${perTrade}).`,
+        "error",
+      );
+      return;
+    }
+
     const req: UpdateOrderRequest = {
       platinum: plat,
       quantity: qty,

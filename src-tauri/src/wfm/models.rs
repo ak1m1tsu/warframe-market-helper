@@ -194,6 +194,38 @@ pub struct CreateOrderRequest {
     pub cyan_stars: Option<u8>,
 }
 
+impl CreateOrderRequest {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.item_id.trim().is_empty() {
+            return Err("Item ID is required".to_string());
+        }
+        if self.platinum < 1 {
+            return Err("Platinum must be at least 1".to_string());
+        }
+        if self.quantity < 1 {
+            return Err("Quantity must be at least 1".to_string());
+        }
+        if let Some(per_trade) = self.per_trade {
+            if per_trade < 1 {
+                return Err("Per Trade must be at least 1".to_string());
+            }
+            if self.quantity < per_trade {
+                return Err(format!(
+                    "Quantity ({}) must be at least Per Trade ({per_trade})",
+                    self.quantity
+                ));
+            }
+            if per_trade > 1 && self.quantity % per_trade != 0 {
+                return Err(format!(
+                    "Quantity ({}) must be a multiple of Per Trade ({per_trade})",
+                    self.quantity
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateOrderRequest {
@@ -419,5 +451,87 @@ mod tests {
         assert!(!item_obj.contains_key("subtypes"));
         assert!(!item_obj.contains_key("maxAmberStars"));
         assert!(!item_obj.contains_key("maxCyanStars"));
+    }
+
+    fn base_create_req() -> CreateOrderRequest {
+        CreateOrderRequest {
+            item_id: "item-123".to_string(),
+            order_type: OrderType::Sell,
+            platinum: 10,
+            quantity: 12,
+            visible: true,
+            per_trade: None,
+            rank: None,
+            charges: None,
+            subtype: None,
+            amber_stars: None,
+            cyan_stars: None,
+        }
+    }
+
+    #[test]
+    fn create_order_request_serializes_per_trade_optionally() {
+        let single_json = serde_json::to_value(base_create_req()).unwrap();
+        let single_obj = single_json.as_object().unwrap();
+        assert!(!single_obj.contains_key("perTrade"));
+
+        let mut bulk = base_create_req();
+        bulk.per_trade = Some(6);
+        let bulk_json = serde_json::to_value(bulk).unwrap();
+        assert_eq!(bulk_json.get("perTrade").and_then(|v| v.as_u64()), Some(6));
+    }
+
+    #[test]
+    fn create_order_request_validation() {
+        // Valid single sell/buy
+        assert!(base_create_req().validate().is_ok());
+        let mut single_buy = base_create_req();
+        single_buy.order_type = OrderType::Buy;
+        single_buy.per_trade = Some(1);
+        assert!(single_buy.validate().is_ok());
+
+        // Valid bulk sell/buy
+        let mut bulk_sell = base_create_req();
+        bulk_sell.per_trade = Some(6);
+        bulk_sell.quantity = 18;
+        assert!(bulk_sell.validate().is_ok());
+
+        let mut bulk_buy = base_create_req();
+        bulk_buy.order_type = OrderType::Buy;
+        bulk_buy.per_trade = Some(3);
+        bulk_buy.quantity = 9;
+        assert!(bulk_buy.validate().is_ok());
+
+        // Invalid item_id
+        let mut bad_item = base_create_req();
+        bad_item.item_id = "   ".to_string();
+        assert!(bad_item.validate().is_err());
+
+        // Invalid platinum
+        let mut bad_plat = base_create_req();
+        bad_plat.platinum = 0;
+        assert!(bad_plat.validate().is_err());
+
+        // Invalid quantity
+        let mut bad_qty = base_create_req();
+        bad_qty.quantity = 0;
+        assert!(bad_qty.validate().is_err());
+
+        // Invalid per_trade == 0
+        let mut bad_per_zero = base_create_req();
+        bad_per_zero.per_trade = Some(0);
+        assert!(bad_per_zero.validate().is_err());
+
+        // Invalid quantity < per_trade
+        let mut bad_less = base_create_req();
+        bad_less.per_trade = Some(6);
+        bad_less.quantity = 4;
+        assert!(bad_less.validate().is_err());
+
+        // Invalid non-multiple quantity
+        let mut bad_multiple = base_create_req();
+        bad_multiple.per_trade = Some(6);
+        bad_multiple.quantity = 10;
+        assert!(bad_multiple.validate().is_err());
     }
 }
