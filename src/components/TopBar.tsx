@@ -1,11 +1,12 @@
-import { ClipboardList, LogIn, LogOut, Search, SlidersHorizontal } from "lucide-react";
+import { ClipboardList, LogIn, LogOut, Search, SlidersHorizontal, Sparkles } from "lucide-react";
 import type { UserPrivate, UserStatus, WsConnectionState } from "../types/wfm";
 
-export type AppTab = "market" | "orders";
+export type AppTab = "market" | "orders" | "rivens";
 
 interface TopBarProps {
   activeTab: AppTab;
   onTabChange: (tab: AppTab) => void;
+  activeSniperCount?: number;
   authenticated: boolean;
   user: UserPrivate | null;
   status: UserStatus;
@@ -62,6 +63,7 @@ function getWsIndicator(wsState: WsConnectionState): { color: string; title: str
 export function TopBar({
   activeTab,
   onTabChange,
+  activeSniperCount = 0,
   authenticated,
   user,
   status,
@@ -117,6 +119,24 @@ export function TopBar({
           >
             <ClipboardList className="h-4 w-4" />
             My Orders
+          </button>
+          <button
+            type="button"
+            onClick={() => onTabChange("rivens")}
+            className={`flex items-center gap-1.5 rounded px-3 py-1.5 text-sm font-medium transition-colors ${
+              activeTab === "rivens"
+                ? "bg-elevated text-gold"
+                : "text-muted hover:text-foreground"
+            }`}
+          >
+            <Sparkles className="h-4 w-4" />
+            Rivens
+            {activeSniperCount > 0 && (
+              <span
+                className="h-2 w-2 rounded-full bg-ingame"
+                title={`${activeSniperCount} active Riven sniper${activeSniperCount === 1 ? "" : "s"}`}
+              />
+            )}
           </button>
         </nav>
       </div>

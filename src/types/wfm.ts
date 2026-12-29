@@ -175,6 +175,7 @@ export interface DiscordConfigView {
   notifyTradeClosed: boolean;
   notifyAuthExpired: boolean;
   notifyWsDisconnect: boolean;
+  notifyRivenSniper: boolean;
   mentionUserId?: string;
   hasWebhookUrl: boolean;
   webhookUrlHint?: string;
@@ -186,6 +187,7 @@ export interface SaveDiscordSettingsRequest {
   notifyTradeClosed: boolean;
   notifyAuthExpired: boolean;
   notifyWsDisconnect: boolean;
+  notifyRivenSniper: boolean;
   mentionUserId?: string;
   newWebhookUrl?: string;
   clearWebhookUrl?: boolean;
@@ -201,10 +203,151 @@ export interface AppLogEntry {
   message: string;
 }
 
+export type RivenSource = "warframe_market" | "riven_market";
+export type RivenSellerStatus = "ingame" | "online" | "offline" | "unknown";
+export type RivenSellerStatusFilter = "all" | "online_or_ingame" | "ingame_only";
+export type RivenSortBy = "best_match" | "price_asc" | "price_desc" | "newest" | "rerolls_asc";
+export type RivenSniperStatus = "idle" | "scanning" | "active" | "paused" | "error";
+
+export interface RivenWeapon {
+  id: string;
+  slug: string;
+  name: string;
+  group?: string;
+  rivenType?: string;
+  disposition?: number;
+  reqMasteryRank?: number;
+  icon?: string;
+  thumb?: string;
+}
+
+export interface RivenAttributeMeta {
+  id: string;
+  slug: string;
+  name: string;
+  group?: string;
+  prefix?: string;
+  suffix?: string;
+  unit?: string;
+  positiveOnly: boolean;
+  positiveIsNegative: boolean;
+  exclusiveTo: string[];
+}
+
+export interface RivenCatalogResponse {
+  weapons: RivenWeapon[];
+  attributes: RivenAttributeMeta[];
+  fetchedAtUnix: number;
+  fromCache: boolean;
+}
+
+export interface RivenStatFilter {
+  slug: string;
+  required: boolean;
+}
+
+export interface RivenSearchFilter {
+  weaponSlug?: string;
+  positiveStats: RivenStatFilter[];
+  negativeStat?: RivenStatFilter;
+  mustHaveNegative: boolean;
+  minPrice?: number;
+  maxPrice?: number;
+  minRerolls?: number;
+  maxRerolls?: number;
+  minMatchPercent?: number;
+  sources: RivenSource[];
+  sellerStatus: RivenSellerStatusFilter;
+  sortBy: RivenSortBy;
+}
+
+export interface RivenListingAttr {
+  slug: string;
+  name: string;
+  value: number;
+  positive: boolean;
+  unit?: string;
+  positiveIsNegative: boolean;
+  matched: boolean;
+}
+
+export interface RivenListing {
+  id: string;
+  source: RivenSource;
+  weaponSlug: string;
+  weaponName: string;
+  weaponThumb?: string;
+  rivenName: string;
+  price?: number;
+  startingPrice?: number;
+  buyoutPrice?: number;
+  topBid?: number;
+  isDirectSell: boolean;
+  masteryLevel?: number;
+  modRank?: number;
+  rerolls?: number;
+  polarity?: string;
+  attributes: RivenListingAttr[];
+  matchPercent: number;
+  sellerName: string;
+  sellerStatus: RivenSellerStatus;
+  sellerReputation?: number;
+  listingUrl: string;
+  whisperMessage: string;
+  note?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  ageLabel?: string;
+}
+
+export interface RivenSearchResponse {
+  listings: RivenListing[];
+  warnings: string[];
+  totalFetched: number;
+  fetchedAtMs: number;
+}
+
+export interface RivenSniperConfig {
+  id: string;
+  name: string;
+  enabled: boolean;
+  pollIntervalSecs: number;
+  filter: RivenSearchFilter;
+  notifyDiscord: boolean;
+  mentionUser: boolean;
+  createdAtMs: number;
+}
+
+export interface RivenSniperHit {
+  id: string;
+  configId: string;
+  configName: string;
+  detectedAtMs: number;
+  listing: RivenListing;
+  discordSent: boolean;
+}
+
+export interface RivenSniperRuntimeState {
+  configId: string;
+  status: RivenSniperStatus;
+  seeded: boolean;
+  seenCount: number;
+  matchedCount: number;
+  lastScanMs?: number;
+  lastError?: string;
+}
+
+export interface RivenSniperSnapshot {
+  configs: RivenSniperConfig[];
+  states: RivenSniperRuntimeState[];
+  recentHits: RivenSniperHit[];
+}
+
 export const WFM_EVENTS = {
   WS_STATE: "wfm:ws-state",
   STATUS_CHANGED: "wfm:status-changed",
   AUTH_EXPIRED: "wfm:auth-expired",
   APP_LOG: "wfm:app-log",
   DISCORD_STATUS: "wfm:discord-status",
+  RIVEN_SNIPER_UPDATE: "wfm:riven-sniper-update",
 } as const;

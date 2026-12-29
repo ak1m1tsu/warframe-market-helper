@@ -2,17 +2,22 @@ pub mod commands;
 pub mod discord;
 pub mod error;
 pub mod logger;
+pub mod riven;
 pub mod state;
 pub mod storage;
 pub mod tray;
 pub mod wfm;
 
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
 use tauri::{Manager, WindowEvent};
+use tokio::sync::RwLock;
 
 use crate::discord::DiscordNotifier;
 use crate::logger::AppLogger;
+use crate::riven::riven_market::RivenMarketClient;
+use crate::riven::sniper::RivenSniperManager;
 use crate::state::AppState;
 use crate::wfm::http::WfmHttpClient;
 use crate::wfm::ws::WsManager;
@@ -42,6 +47,16 @@ pub fn run() {
                     WfmHttpClient::new().map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?
                 }
             };
+            let riven_market = match RivenMarketClient::new_with_proxy(&proxy_settings) {
+                Ok(client) => client,
+                Err(err) => {
+                    logger.warn(
+                        "network",
+                        format!("Saved proxy settings invalid for riven.market ({err}); falling back to system proxy"),
+                    );
+                    RivenMarketClient::new().map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?
+                }
+            };
             let ws = WsManager::spawn(app.handle().clone(), logger.clone(), proxy_settings.clone());
             let discord_settings = storage::load_discord_settings(&data_dir).unwrap_or_default();
             let discord_webhook = storage::load_discord_webhook_url().ok().flatten();
@@ -69,15 +84,32 @@ pub fn run() {
                 }
             };
             let items_cache = storage::load_items_cache(&data_dir).unwrap_or(None);
+            let riven_catalog = Arc::new(RwLock::new(
+                storage::load_riven_catalog_cache(&data_dir).unwrap_or(None),
+            ));
+            let riven_snipers = storage::load_riven_snipers(&data_dir).unwrap_or_default();
+            let riven_sniper = RivenSniperManager::spawn(
+                app.handle().clone(),
+                http.clone(),
+                riven_market.clone(),
+                discord.clone(),
+                logger.clone(),
+                data_dir.clone(),
+                riven_catalog.clone(),
+                riven_snipers,
+            );
             let favorites = storage::load_favorites(&data_dir).unwrap_or_default();
 
             app.manage(AppState::new(
                 http,
+                riven_market,
+                riven_sniper,
                 ws,
                 discord,
                 logger,
                 data_dir,
                 items_cache,
+                riven_catalog,
                 favorites,
                 proxy_settings,
             ));
@@ -128,6 +160,15 @@ pub fn run() {
             commands::get_discord_settings,
             commands::save_discord_settings,
             commands::test_discord_webhook,
+            commands::get_riven_catalog,
+            commands::search_rivens,
+            commands::get_riven_snipers,
+            commands::save_riven_sniper,
+            commands::toggle_riven_sniper,
+            commands::delete_riven_sniper,
+            commands::scan_riven_sniper_now,
+            commands::clear_riven_sniper_hits,
+            commands::open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Warframe Market Helper");

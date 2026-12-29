@@ -9,6 +9,9 @@ import type {
   Order,
   OrderWithUser,
   ProxySettings,
+  RivenAttributeMeta,
+  RivenSniperSnapshot,
+  RivenWeapon,
   SaveDiscordSettingsRequest,
   UpdateOrderRequest,
   UserStatus,
@@ -32,6 +35,7 @@ import {
 import { TopBar, type AppTab } from "./components/TopBar";
 import { MarketTab } from "./components/MarketTab";
 import { MyOrdersTab } from "./components/MyOrdersTab";
+import { RivensTab } from "./components/RivensTab";
 import { AuthModal } from "./components/AuthModal";
 import { OrderFormModal } from "./components/OrderFormModal";
 import { SettingsDrawer, type SettingsTab } from "./components/SettingsDrawer";
@@ -57,6 +61,7 @@ export function App() {
     notifyTradeClosed: true,
     notifyAuthExpired: true,
     notifyWsDisconnect: true,
+    notifyRivenSniper: true,
     hasWebhookUrl: false,
     delivery: {},
   });
@@ -105,6 +110,18 @@ export function App() {
   const [compareError, setCompareError] = useState<string | null>(null);
   const [compareFetchedAt, setCompareFetchedAt] = useState<number | null>(null);
   const [compareFromCache, setCompareFromCache] = useState(false);
+
+  // Riven catalog & sniper
+  const [rivenWeapons, setRivenWeapons] = useState<RivenWeapon[]>([]);
+  const [rivenAttributes, setRivenAttributes] = useState<RivenAttributeMeta[]>([]);
+  const [rivenCatalogLoading, setRivenCatalogLoading] = useState(false);
+  const [rivenCatalogLoaded, setRivenCatalogLoaded] = useState(false);
+  const [rivenSniperSnapshot, setRivenSniperSnapshot] =
+    useState<RivenSniperSnapshot>({
+      configs: [],
+      states: [],
+      recentHits: [],
+    });
 
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -158,6 +175,29 @@ export function App() {
         pushToast(ipc.formatIpcError(err), "error");
       } finally {
         setItemsLoading(false);
+      }
+    },
+    [pushToast],
+  );
+
+  const loadRivenCatalog = useCallback(
+    async (forceRefresh = false) => {
+      setRivenCatalogLoading(true);
+      try {
+        const res = await ipc.getRivenCatalog(forceRefresh);
+        setRivenWeapons(res.weapons);
+        setRivenAttributes(res.attributes);
+        setRivenCatalogLoaded(true);
+        if (forceRefresh) {
+          pushToast(
+            `Riven catalog refreshed (${res.weapons.length} weapons).`,
+            "success",
+          );
+        }
+      } catch (err) {
+        pushToast(ipc.formatIpcError(err), "error");
+      } finally {
+        setRivenCatalogLoading(false);
       }
     },
     [pushToast],
@@ -231,7 +271,7 @@ export function App() {
       }
 
       try {
-        const [u1, u2, u3, u4, u5] = await Promise.all([
+        const [u1, u2, u3, u4, u5, u6] = await Promise.all([
           ipc.onWsState((wsState: WsConnectionState) => {
             if (!active) return;
             setSession((prev) => ({ ...prev, wsState }));
@@ -267,8 +307,12 @@ export function App() {
             if (!active) return;
             setDiscordConfig((prev) => ({ ...prev, delivery }));
           }),
+          ipc.onRivenSniperUpdate((snapshot: RivenSniperSnapshot) => {
+            if (!active) return;
+            setRivenSniperSnapshot(snapshot);
+          }),
         ]);
-        unlisteners.push(u1, u2, u3, u4, u5);
+        unlisteners.push(u1, u2, u3, u4, u5, u6);
       } catch {
         // Ignore when running outside Tauri webview (e.g., plain browser preview)
       }
@@ -300,6 +344,13 @@ export function App() {
       try {
         const savedDiscord = await ipc.getDiscordSettings();
         if (active) setDiscordConfig(savedDiscord);
+      } catch {
+        // Non-fatal outside Tauri runtime
+      }
+
+      try {
+        const snipers = await ipc.getRivenSnipers();
+        if (active) setRivenSniperSnapshot(snipers);
       } catch {
         // Non-fatal outside Tauri runtime
       }
@@ -606,10 +657,14 @@ export function App() {
     <div className="flex min-h-screen flex-col bg-canvas text-foreground">
       <TopBar
         activeTab={activeTab}
+        activeSniperCount={rivenSniperSnapshot.configs.filter((c) => c.enabled).length}
         onTabChange={(tab) => {
           setActiveTab(tab);
           if (tab === "orders" && session.authenticated && myOrders.length === 0) {
             loadMyOrders();
+          }
+          if (tab === "rivens" && !rivenCatalogLoaded && !rivenCatalogLoading) {
+            loadRivenCatalog(false);
           }
         }}
         authenticated={session.authenticated}
@@ -660,6 +715,22 @@ export function App() {
               selectedItem && loadItemOrders(selectedItem.slug, force)
             }
             onCopyWhisper={handleCopyWhisper}
+          />
+        ) : activeTab === "rivens" ? (
+          <RivensTab
+            weapons={rivenWeapons}
+            attributes={rivenAttributes}
+            catalogLoading={rivenCatalogLoading}
+            onRefreshCatalog={() => loadRivenCatalog(true)}
+            sniperSnapshot={rivenSniperSnapshot}
+            onSniperSnapshotChange={setRivenSniperSnapshot}
+            discordConfig={discordConfig}
+            onOpenDiscordSettings={() => {
+              setSettingsTab("discord");
+              setSettingsOpen(true);
+            }}
+            onCopyWhisper={handleCopyWhisper}
+            onNotify={pushToast}
           />
         ) : (
           <MyOrdersTab

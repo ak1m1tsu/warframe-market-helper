@@ -10,6 +10,7 @@ use tokio::sync::{mpsc, Mutex, RwLock};
 
 use crate::error::AppError;
 use crate::logger::AppLogger;
+use crate::riven::models::RivenListing;
 use crate::state::AppState;
 use crate::wfm::http::{normalize_asset_path, USER_AGENT, WFM_ASSETS_BASE};
 use crate::wfm::models::{
@@ -37,6 +38,7 @@ const COLOR_CYAN: u32 = 0x38BDF8;
 const COLOR_RED: u32 = 0xEF4444;
 const COLOR_AMBER: u32 = 0xF59E0B;
 const COLOR_GOLD: u32 = 0xEAB308;
+const COLOR_RIVEN_PURPLE: u32 = 0xA855F7;
 
 fn is_snowflake(s: &str) -> bool {
     (17..=22).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
@@ -440,6 +442,147 @@ pub fn build_test_payload(ingame_name: Option<&str>, mention_configured: bool) -
     })
 }
 
+fn format_riven_attr_line(value: f64, unit: Option<&str>, name: &str, positive: bool) -> String {
+    let prefix = if positive { "+" } else { "−" };
+    let sign = if value > 0.0 {
+        "+"
+    } else if value < 0.0 {
+        "-"
+    } else {
+        ""
+    };
+    let abs = value.abs();
+    let val_str = match unit {
+        Some("multiply") => format!("{sign}{abs:.2}x"),
+        Some("seconds") => format!("{sign}{abs:.1}s"),
+        Some("percent") => format!("{sign}{abs:.1}%"),
+        _ => {
+            if (abs - abs.round()).abs() < 0.05 {
+                format!("{sign}{}", abs.round() as i64)
+            } else {
+                format!("{sign}{abs:.1}")
+            }
+        }
+    };
+    format!("{prefix} {val_str} {name}")
+}
+
+pub fn build_riven_sniped_payload(
+    config_name: &str,
+    listing: &RivenListing,
+    mention_user_id: Option<&str>,
+) -> Value {
+    let price_str = listing
+        .price
+        .map(|p| format!("{p}p"))
+        .unwrap_or_else(|| "Offer".to_string());
+
+    let meta_parts: Vec<String> = [
+        listing.mastery_level.map(|mr| format!("MR{mr}")),
+        listing.mod_rank.map(|r| format!("Rank {r}")),
+        listing.rerolls.map(|rr| format!("{rr} rolls")),
+        listing
+            .polarity
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|p| p.to_string()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+
+    let stats_lines: Vec<String> = listing
+        .attributes
+        .iter()
+        .map(|a| format_riven_attr_line(a.value, a.unit.as_deref(), &a.name, a.positive))
+        .collect();
+    let stats_value = if stats_lines.is_empty() {
+        "No attributes listed".to_string()
+    } else {
+        stats_lines.join("\n")
+    };
+
+    let whisper_safe = listing.whisper_message.replace("```", "'''");
+
+    let mut fields = vec![
+        json!({ "name": "Price", "value": price_str, "inline": true }),
+        json!({
+            "name": "Seller",
+            "value": format!("{} ({})", listing.seller_name, listing.seller_status.display_label()),
+            "inline": true
+        }),
+        json!({
+            "name": "Source",
+            "value": listing.source.display_label(),
+            "inline": true
+        }),
+    ];
+
+    if !meta_parts.is_empty() {
+        fields.push(json!({
+            "name": "Details",
+            "value": meta_parts.join(" • "),
+            "inline": false
+        }));
+    }
+
+    fields.push(json!({
+        "name": "Attributes",
+        "value": truncate_chars(&stats_value, 1000),
+        "inline": false
+    }));
+
+    fields.push(json!({
+        "name": "Whisper",
+        "value": format!("```\n{}\n```", truncate_chars(&whisper_safe, 900)),
+        "inline": false
+    }));
+
+    let mut embed = serde_json::Map::new();
+    embed.insert(
+        "title".to_string(),
+        Value::String(format!("Riven Match: {} {}", listing.weapon_name, listing.riven_name).trim().to_string()),
+    );
+    embed.insert(
+        "description".to_string(),
+        Value::String(format!(
+            "Sniper: **{}** • Match: **{}%**",
+            config_name.trim(),
+            listing.match_percent
+        )),
+    );
+    embed.insert("color".to_string(), json!(COLOR_RIVEN_PURPLE));
+    if !listing.listing_url.trim().is_empty() {
+        embed.insert(
+            "url".to_string(),
+            Value::String(listing.listing_url.clone()),
+        );
+    }
+    if let Some(raw_thumb) = listing.weapon_thumb.as_deref() {
+        if let Some(norm) = normalize_asset_path(raw_thumb) {
+            embed.insert(
+                "thumbnail".to_string(),
+                json!({ "url": format!("{WFM_ASSETS_BASE}{norm}") }),
+            );
+        }
+    }
+    embed.insert("fields".to_string(), Value::Array(fields));
+    embed.insert(
+        "footer".to_string(),
+        json!({ "text": format!("Warframe Market Helper • {}", listing.source.display_label()) }),
+    );
+    embed.insert(
+        "timestamp".to_string(),
+        Value::String(Utc::now().to_rfc3339()),
+    );
+
+    let mut payload = json!({
+        "embeds": [Value::Object(embed)]
+    });
+    attach_mention(&mut payload, mention_user_id);
+    payload
+}
+
 fn parse_retry_after_duration(body: &str, header_val: Option<&str>) -> Duration {
     let parsed_secs = serde_json::from_str::<Value>(body)
         .ok()
@@ -669,6 +812,34 @@ impl DiscordNotifier {
             event_name: "Trade closed",
             payload,
         });
+    }
+
+    pub async fn notify_riven_sniped(
+        &self,
+        config_name: &str,
+        listing: &RivenListing,
+        mention_user: bool,
+    ) -> bool {
+        let settings = self.inner.settings.read().await.clone();
+        if !settings.enabled || !settings.notify_riven_sniper {
+            return false;
+        }
+        if self.inner.webhook_url.read().await.is_none() {
+            return false;
+        }
+        let mention_id = if mention_user {
+            settings.mention_user_id.as_deref()
+        } else {
+            None
+        };
+        let payload = build_riven_sniped_payload(config_name, listing, mention_id);
+        self.inner
+            .tx
+            .send(DiscordJob {
+                event_name: "Riven sniper hit",
+                payload,
+            })
+            .is_ok()
     }
 
     pub async fn notify_auth_expired(&self, reason: Option<String>, ingame_name: Option<String>) {
@@ -1088,6 +1259,81 @@ mod tests {
         let test_msg = build_test_payload(Some("Tenno"), true);
         assert!(test_msg.get("content").is_none());
         assert_eq!(test_msg["embeds"][0]["color"], COLOR_GOLD);
+    }
+
+    #[test]
+    fn builds_riven_sniped_payload_with_and_without_mention() {
+        use crate::riven::models::{RivenListingAttr, RivenSellerStatus, RivenSource};
+
+        let listing = RivenListing {
+            id: "auc-1".to_string(),
+            source: RivenSource::WarframeMarket,
+            weapon_slug: "torid".to_string(),
+            weapon_name: "Torid".to_string(),
+            weapon_thumb: Some("items/images/en/thumbs/torid.webp".to_string()),
+            riven_name: "Critatis".to_string(),
+            price: Some(900),
+            starting_price: Some(900),
+            buyout_price: Some(900),
+            top_bid: None,
+            is_direct_sell: true,
+            mastery_level: Some(12),
+            mod_rank: Some(8),
+            rerolls: Some(10),
+            polarity: Some("madurai".to_string()),
+            attributes: vec![
+                RivenListingAttr {
+                    slug: "critical_chance".to_string(),
+                    name: "Critical Chance".to_string(),
+                    value: 155.2,
+                    positive: true,
+                    unit: Some("percent".to_string()),
+                    positive_is_negative: false,
+                    matched: true,
+                },
+                RivenListingAttr {
+                    slug: "zoom".to_string(),
+                    name: "Zoom".to_string(),
+                    value: -45.0,
+                    positive: false,
+                    unit: Some("percent".to_string()),
+                    positive_is_negative: false,
+                    matched: false,
+                },
+            ],
+            match_percent: 100,
+            seller_name: "TennoSeller".to_string(),
+            seller_status: RivenSellerStatus::Ingame,
+            seller_reputation: Some(15),
+            listing_url: "https://warframe.market/auction/auc-1".to_string(),
+            whisper_message: "/w TennoSeller Hi, I am interested in buying your Torid Critatis riven for 900p (warframe.market)".to_string(),
+            note: None,
+            created_at: None,
+            updated_at: None,
+            age_label: None,
+        };
+
+        let no_ping = build_riven_sniped_payload("Torid CC", &listing, None);
+        assert!(no_ping.get("content").is_none());
+        let embed = &no_ping["embeds"][0];
+        assert_eq!(embed["color"], COLOR_RIVEN_PURPLE);
+        assert_eq!(embed["title"], "Riven Match: Torid Critatis");
+        assert_eq!(
+            embed["thumbnail"]["url"],
+            "https://warframe.market/static/assets/items/images/en/thumbs/torid.webp"
+        );
+        let whisper_field = embed["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == "Whisper")
+            .unwrap();
+        assert!(whisper_field["value"].as_str().unwrap().starts_with("```\n/w TennoSeller"));
+        assert!(whisper_field["value"].as_str().unwrap().ends_with("\n```"));
+
+        let with_ping = build_riven_sniped_payload("Torid CC", &listing, Some(SAMPLE_ID));
+        assert_eq!(with_ping["content"], format!("<@{SAMPLE_ID}>"));
+        assert_eq!(with_ping["allowed_mentions"]["users"][0], SAMPLE_ID);
     }
 
     #[test]

@@ -175,6 +175,9 @@ export function SettingsDrawer({
   const [notifyWsDisconnect, setNotifyWsDisconnect] = useState(
     discordConfig.notifyWsDisconnect,
   );
+  const [notifyRivenSniper, setNotifyRivenSniper] = useState(
+    discordConfig.notifyRivenSniper,
+  );
   const [mentionUserId, setMentionUserId] = useState(
     discordConfig.mentionUserId ?? "",
   );
@@ -190,6 +193,7 @@ export function SettingsDrawer({
       setNotifyTradeClosed(discordConfig.notifyTradeClosed);
       setNotifyAuthExpired(discordConfig.notifyAuthExpired);
       setNotifyWsDisconnect(discordConfig.notifyWsDisconnect);
+      setNotifyRivenSniper(discordConfig.notifyRivenSniper);
       setMentionUserId(discordConfig.mentionUserId ?? "");
       setWebhookInput("");
       setEditingWebhookUrl(false);
@@ -201,6 +205,7 @@ export function SettingsDrawer({
     discordConfig.notifyTradeClosed,
     discordConfig.notifyAuthExpired,
     discordConfig.notifyWsDisconnect,
+    discordConfig.notifyRivenSniper,
     discordConfig.mentionUserId,
     discordConfig.hasWebhookUrl,
   ]);
@@ -370,6 +375,7 @@ export function SettingsDrawer({
         notifyTradeClosed,
         notifyAuthExpired,
         notifyWsDisconnect,
+        notifyRivenSniper,
         mentionUserId: mentionUserId.trim() || undefined,
         newWebhookUrl: trimmedUrl.length > 0 ? trimmedUrl : undefined,
       });
@@ -379,6 +385,7 @@ export function SettingsDrawer({
       setNotifyTradeClosed(saved.notifyTradeClosed);
       setNotifyAuthExpired(saved.notifyAuthExpired);
       setNotifyWsDisconnect(saved.notifyWsDisconnect);
+      setNotifyRivenSniper(saved.notifyRivenSniper);
       setMentionUserId(saved.mentionUserId ?? "");
       onNotify("Discord settings saved.", "success");
     } catch (err) {
@@ -399,6 +406,7 @@ export function SettingsDrawer({
         notifyTradeClosed,
         notifyAuthExpired,
         notifyWsDisconnect,
+        notifyRivenSniper,
         mentionUserId: mentionUserId.trim() || undefined,
         clearWebhookUrl: true,
       });
@@ -821,6 +829,26 @@ export function SettingsDrawer({
                     type="checkbox"
                     checked={notifyWsDisconnect}
                     onChange={(e) => setNotifyWsDisconnect(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-gold"
+                  />
+                </label>
+
+                <label
+                  style={{ borderRadius: "var(--ui-radius)" }}
+                  className="flex cursor-pointer items-start justify-between gap-3 border border-border bg-canvas px-3 py-2"
+                >
+                  <div>
+                    <div className="text-xs font-medium text-foreground">
+                      Riven Sniper alerts
+                    </div>
+                    <div className="text-xs text-muted">
+                      Send rich embeds when a Riven sniper matches a new listing
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={notifyRivenSniper}
+                    onChange={(e) => setNotifyRivenSniper(e.target.checked)}
                     className="mt-0.5 h-4 w-4 accent-gold"
                   />
                 </label>

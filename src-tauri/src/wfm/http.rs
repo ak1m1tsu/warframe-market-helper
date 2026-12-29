@@ -4,12 +4,17 @@ use std::time::Duration;
 use reqwest::header::{
     HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, SET_COOKIE, USER_AGENT as HDR_UA,
 };
-use reqwest::{Client, Method, Proxy, Response, StatusCode};
+use reqwest::{Client, Method, Proxy, Response, StatusCode, Url};
 use serde::de::DeserializeOwned;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 
 use crate::error::AppError;
+use crate::riven::models::{
+    RivenAttributeMeta, RivenListing, RivenListingAttr, RivenSellerStatus, RivenSource,
+    RivenWeapon,
+};
+use crate::riven::stat_map::weapon_name_to_slug;
 use crate::wfm::models::{
     ApiEnvelope, CloseOrderRequest, CreateOrderRequest, ItemShort, MarketCheckResult, Order,
     OrderType, OrderWithUser, ProxyMode, ProxySettings, Transaction, UpdateOrderRequest,
@@ -453,6 +458,353 @@ impl WfmHttpClient {
         self.send_authed_raw::<()>(Method::DELETE, &path, token, None)
             .await?;
         Ok(())
+    }
+
+    pub async fn get_riven_weapons(&self) -> Result<Vec<RivenWeapon>, AppError> {
+        let raw: Vec<WfmRivenWeaponV2Raw> = self.get_public_envelope("/v2/riven/weapons").await?;
+        let mut weapons: Vec<RivenWeapon> = raw
+            .into_iter()
+            .map(|w| {
+                let en = w.i18n.and_then(|i| i.en);
+                let name = en
+                    .as_ref()
+                    .and_then(|e| e.name.clone())
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| w.slug.replace('_', " "));
+                RivenWeapon {
+                    id: w.id,
+                    slug: w.slug,
+                    name,
+                    group: w.group,
+                    riven_type: w.riven_type,
+                    disposition: w.disposition,
+                    req_mastery_rank: w.req_mastery_rank,
+                    icon: en.as_ref().and_then(|e| e.icon.clone()),
+                    thumb: en.as_ref().and_then(|e| e.thumb.clone()),
+                }
+            })
+            .collect();
+        weapons.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        Ok(weapons)
+    }
+
+    pub async fn get_riven_attributes(&self) -> Result<Vec<RivenAttributeMeta>, AppError> {
+        let raw: Vec<WfmRivenAttributeV2Raw> =
+            self.get_public_envelope("/v2/riven/attributes").await?;
+        let mut attrs: Vec<RivenAttributeMeta> = raw
+            .into_iter()
+            .map(|a| {
+                let en = a.i18n.and_then(|i| i.en);
+                let name = en
+                    .as_ref()
+                    .and_then(|e| e.effect.clone().or_else(|| e.name.clone()))
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| a.slug.replace('_', " "));
+                RivenAttributeMeta {
+                    id: a.id,
+                    slug: a.slug,
+                    name,
+                    group: a.group,
+                    prefix: a.prefix,
+                    suffix: a.suffix,
+                    unit: a.unit,
+                    positive_only: a.positive_only,
+                    positive_is_negative: a.positive_is_negative,
+                    exclusive_to: a.exclusive_to,
+                }
+            })
+            .collect();
+        attrs.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        Ok(attrs)
+    }
+
+    /// Searches Warframe.market v1 riven auctions.
+    /// Always sends `sort_by=price_asc` (never `create_desc`, which WFM rejects with HTTP 400).
+    pub async fn search_riven_auctions(
+        &self,
+        query: &WfmRivenAuctionQuery,
+    ) -> Result<Vec<WfmRivenAuctionRaw>, AppError> {
+        let mut url = Url::parse(&self.url("/v1/auctions/search"))
+            .map_err(|e| AppError::Internal(format!("Invalid WFM auctions URL: {e}")))?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("type", "riven");
+            pairs.append_pair("sort_by", "price_asc");
+            if let Some(ws) = query
+                .weapon_url_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                pairs.append_pair("weapon_url_name", ws);
+            }
+            if !query.positive_stats.is_empty() {
+                pairs.append_pair("positive_stats", &query.positive_stats.join(","));
+            }
+            if let Some(neg) = query
+                .negative_stat
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                pairs.append_pair("negative_stats", neg);
+            } else if query.must_have_negative {
+                pairs.append_pair("negative_stats", "has");
+            }
+            if let Some(min_r) = query.re_rolls_min {
+                pairs.append_pair("re_rolls_min", &min_r.to_string());
+            }
+            if let Some(max_r) = query.re_rolls_max {
+                pairs.append_pair("re_rolls_max", &max_r.to_string());
+            }
+        }
+
+        self.limiter.acquire().await;
+        let resp = self.api_client().get(url).send().await?;
+        let body = self.check_response(resp, false).await?;
+        let envelope: WfmAuctionSearchEnvelope = serde_json::from_str(&body)?;
+        Ok(envelope.payload.auctions)
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct WfmRivenAuctionQuery {
+    pub weapon_url_name: Option<String>,
+    pub positive_stats: Vec<String>,
+    pub negative_stat: Option<String>,
+    pub must_have_negative: bool,
+    pub re_rolls_min: Option<u32>,
+    pub re_rolls_max: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WfmRivenWeaponI18nEn {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
+    thumb: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WfmRivenWeaponI18n {
+    #[serde(default)]
+    en: Option<WfmRivenWeaponI18nEn>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WfmRivenWeaponV2Raw {
+    id: String,
+    slug: String,
+    #[serde(default)]
+    group: Option<String>,
+    #[serde(default)]
+    riven_type: Option<String>,
+    #[serde(default)]
+    disposition: Option<f64>,
+    #[serde(default)]
+    req_mastery_rank: Option<u8>,
+    #[serde(default)]
+    i18n: Option<WfmRivenWeaponI18n>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WfmRivenAttrI18nEn {
+    #[serde(default)]
+    effect: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WfmRivenAttrI18n {
+    #[serde(default)]
+    en: Option<WfmRivenAttrI18nEn>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WfmRivenAttributeV2Raw {
+    id: String,
+    slug: String,
+    #[serde(default)]
+    group: Option<String>,
+    #[serde(default)]
+    prefix: Option<String>,
+    #[serde(default)]
+    suffix: Option<String>,
+    #[serde(default)]
+    unit: Option<String>,
+    #[serde(default)]
+    positive_only: bool,
+    #[serde(default)]
+    positive_is_negative: bool,
+    #[serde(default)]
+    exclusive_to: Vec<String>,
+    #[serde(default)]
+    i18n: Option<WfmRivenAttrI18n>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WfmAuctionSearchEnvelope {
+    payload: WfmAuctionSearchPayload,
+}
+
+#[derive(Debug, Deserialize)]
+struct WfmAuctionSearchPayload {
+    #[serde(default)]
+    auctions: Vec<WfmRivenAuctionRaw>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WfmRivenAuctionAttrRaw {
+    #[serde(default)]
+    pub url_name: String,
+    #[serde(default)]
+    pub value: f64,
+    #[serde(default)]
+    pub positive: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WfmRivenAuctionItemRaw {
+    #[serde(default)]
+    pub weapon_url_name: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub mastery_level: Option<u8>,
+    #[serde(default)]
+    pub mod_rank: Option<u8>,
+    #[serde(default)]
+    pub re_rolls: Option<u32>,
+    #[serde(default)]
+    pub polarity: Option<String>,
+    #[serde(default)]
+    pub attributes: Vec<WfmRivenAuctionAttrRaw>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WfmRivenAuctionOwnerRaw {
+    #[serde(default)]
+    pub ingame_name: String,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub reputation: Option<i32>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WfmRivenAuctionRaw {
+    pub id: String,
+    #[serde(default)]
+    pub buyout_price: Option<u32>,
+    #[serde(default)]
+    pub starting_price: Option<u32>,
+    #[serde(default)]
+    pub top_bid: Option<u32>,
+    #[serde(default)]
+    pub is_direct_sell: bool,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub created: Option<String>,
+    #[serde(default)]
+    pub updated: Option<String>,
+    #[serde(default)]
+    pub visible: Option<bool>,
+    #[serde(default)]
+    pub closed: Option<bool>,
+    pub item: WfmRivenAuctionItemRaw,
+    pub owner: WfmRivenAuctionOwnerRaw,
+}
+
+pub fn map_wfm_auction_to_listing(
+    a: WfmRivenAuctionRaw,
+    weapons: &[RivenWeapon],
+    attrs: &[RivenAttributeMeta],
+) -> RivenListing {
+    let (weapon_slug, weapon_name, weapon_thumb) =
+        weapon_name_to_slug(&a.item.weapon_url_name, weapons);
+    let riven_name = a.item.name.trim().to_string();
+    let seller_name = a.owner.ingame_name.trim().to_string();
+    let seller_status = match a
+        .owner
+        .status
+        .as_deref()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("ingame") => RivenSellerStatus::Ingame,
+        Some("online") => RivenSellerStatus::Online,
+        Some("offline") | Some("invisible") => RivenSellerStatus::Offline,
+        _ => RivenSellerStatus::Unknown,
+    };
+
+    let price = a.buyout_price.or(a.starting_price).filter(|&p| p > 0);
+    let listing_url = format!("https://warframe.market/auction/{}", a.id);
+    let whisper_message = match price {
+        Some(p) => format!(
+            "/w {seller_name} Hi, I am interested in buying your {weapon_name} {riven_name} riven for {p}p (warframe.market)"
+        ),
+        None => format!(
+            "/w {seller_name} Hi, I am interested in buying your {weapon_name} {riven_name} riven that you sell on warframe.market"
+        ),
+    };
+
+    let attributes = a
+        .item
+        .attributes
+        .into_iter()
+        .map(|attr| {
+            let meta = attrs
+                .iter()
+                .find(|m| m.slug.eq_ignore_ascii_case(&attr.url_name));
+            RivenListingAttr {
+                name: meta
+                    .map(|m| m.name.clone())
+                    .unwrap_or_else(|| attr.url_name.replace('_', " ")),
+                unit: meta.and_then(|m| m.unit.clone()),
+                positive_is_negative: meta
+                    .map(|m| m.positive_is_negative)
+                    .unwrap_or_else(|| attr.url_name == "recoil"),
+                slug: attr.url_name,
+                value: attr.value,
+                positive: attr.positive,
+                matched: false,
+            }
+        })
+        .collect();
+
+    RivenListing {
+        id: a.id,
+        source: RivenSource::WarframeMarket,
+        weapon_slug,
+        weapon_name,
+        weapon_thumb,
+        riven_name,
+        price,
+        starting_price: a.starting_price.filter(|&p| p > 0),
+        buyout_price: a.buyout_price.filter(|&p| p > 0),
+        top_bid: a.top_bid.filter(|&p| p > 0),
+        is_direct_sell: a.is_direct_sell,
+        mastery_level: a.item.mastery_level,
+        mod_rank: a.item.mod_rank,
+        rerolls: a.item.re_rolls,
+        polarity: a.item.polarity,
+        attributes,
+        match_percent: 0,
+        seller_name,
+        seller_status,
+        seller_reputation: a.owner.reputation,
+        listing_url,
+        whisper_message,
+        note: a.note.filter(|s| !s.trim().is_empty()),
+        created_at: a.created,
+        updated_at: a.updated,
+        age_label: None,
     }
 }
 

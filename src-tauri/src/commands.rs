@@ -9,6 +9,12 @@ use crate::discord::{
 };
 use crate::error::AppError;
 use crate::logger::LogEntry;
+use crate::riven::matcher::validate_filter;
+use crate::riven::models::{
+    RivenCatalogCache, RivenCatalogResponse, RivenSearchFilter, RivenSearchResponse,
+    RivenSniperConfig, RivenSniperSnapshot,
+};
+use crate::riven::search::execute_riven_search;
 use crate::state::{handle_auth_expired, AppState};
 use crate::storage;
 use crate::tray;
@@ -701,6 +707,7 @@ pub async fn set_proxy_settings(
     };
 
     state.http.apply_proxy(&normalized)?;
+    state.riven_market.apply_proxy(&normalized)?;
     state.discord.apply_proxy(&normalized)?;
     storage::save_proxy_settings(&state.data_dir, &normalized)?;
     *state.proxy_settings.write().await = normalized.clone();
@@ -756,6 +763,7 @@ pub async fn save_discord_settings(
         notify_trade_closed: req.notify_trade_closed,
         notify_auth_expired: req.notify_auth_expired,
         notify_ws_disconnect: req.notify_ws_disconnect,
+        notify_riven_sniper: req.notify_riven_sniper,
         mention_user_id,
     };
     storage::save_discord_settings(&state.data_dir, &settings)?;
@@ -781,4 +789,189 @@ pub async fn test_discord_webhook(
         .as_ref()
         .map(|u| u.ingame_name.clone());
     state.discord.send_test(ingame_name).await
+}
+
+async fn load_or_fetch_riven_catalog(
+    state: &AppState,
+    force_refresh: bool,
+) -> Result<RivenCatalogResponse, AppError> {
+    let now = Utc::now().timestamp();
+    if !force_refresh {
+        if let Some(cache) = state.riven_catalog.read().await.clone() {
+            if storage::is_riven_catalog_fresh(&cache, now) {
+                return Ok(RivenCatalogResponse {
+                    weapons: cache.weapons,
+                    attributes: cache.attributes,
+                    fetched_at_unix: cache.fetched_at_unix,
+                    from_cache: true,
+                });
+            }
+        }
+    }
+
+    let weapons = state.http.get_riven_weapons().await?;
+    let attributes = state.http.get_riven_attributes().await?;
+    let cache = RivenCatalogCache {
+        fetched_at_unix: now,
+        weapons: weapons.clone(),
+        attributes: attributes.clone(),
+    };
+    if let Err(err) = storage::save_riven_catalog_cache(&state.data_dir, &cache) {
+        state
+            .logger
+            .warn("riven", format!("Failed to persist riven catalog cache: {err}"));
+    }
+    *state.riven_catalog.write().await = Some(cache);
+    state.logger.info(
+        "riven",
+        format!(
+            "Refreshed riven catalog ({} weapons, {} attributes)",
+            weapons.len(),
+            attributes.len()
+        ),
+    );
+    Ok(RivenCatalogResponse {
+        weapons,
+        attributes,
+        fetched_at_unix: now,
+        from_cache: false,
+    })
+}
+
+#[tauri::command]
+pub async fn get_riven_catalog(
+    state: State<'_, AppState>,
+    force_refresh: bool,
+) -> Result<RivenCatalogResponse, AppError> {
+    load_or_fetch_riven_catalog(&state, force_refresh).await
+}
+
+#[tauri::command]
+pub async fn search_rivens(
+    state: State<'_, AppState>,
+    filter: RivenSearchFilter,
+) -> Result<RivenSearchResponse, AppError> {
+    let catalog = load_or_fetch_riven_catalog(&state, false).await?;
+    let resp = execute_riven_search(
+        &state.http,
+        &state.riven_market,
+        &state.logger,
+        &filter,
+        &catalog.weapons,
+        &catalog.attributes,
+    )
+    .await?;
+    state.logger.info(
+        "riven",
+        format!(
+            "Riven search returned {} listing(s) from {} fetched ({} warning(s))",
+            resp.listings.len(),
+            resp.total_fetched,
+            resp.warnings.len()
+        ),
+    );
+    Ok(resp)
+}
+
+#[tauri::command]
+pub async fn get_riven_snipers(
+    state: State<'_, AppState>,
+) -> Result<RivenSniperSnapshot, AppError> {
+    Ok(state.riven_sniper.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn save_riven_sniper(
+    state: State<'_, AppState>,
+    config: RivenSniperConfig,
+) -> Result<RivenSniperSnapshot, AppError> {
+    let catalog = load_or_fetch_riven_catalog(&state, false).await?;
+    validate_filter(&config.filter, &catalog.weapons, &catalog.attributes)
+        .map_err(AppError::Validation)?;
+    let snap = state.riven_sniper.save_config(config).await?;
+    Ok(snap)
+}
+
+#[tauri::command]
+pub async fn toggle_riven_sniper(
+    state: State<'_, AppState>,
+    id: String,
+    enabled: bool,
+) -> Result<RivenSniperSnapshot, AppError> {
+    state.riven_sniper.toggle_config(&id, enabled).await
+}
+
+#[tauri::command]
+pub async fn delete_riven_sniper(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<RivenSniperSnapshot, AppError> {
+    state.riven_sniper.delete_config(&id).await
+}
+
+#[tauri::command]
+pub async fn scan_riven_sniper_now(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<RivenSniperSnapshot, AppError> {
+    state.riven_sniper.scan_now(&id).await
+}
+
+#[tauri::command]
+pub async fn clear_riven_sniper_hits(
+    state: State<'_, AppState>,
+) -> Result<RivenSniperSnapshot, AppError> {
+    state.riven_sniper.clear_hits().await
+}
+
+fn validate_external_url(raw: &str) -> Result<reqwest::Url, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::Validation("URL cannot be empty".to_string()));
+    }
+    if trimmed.chars().any(|c| c.is_control() || c == '"') {
+        return Err(AppError::Validation("URL contains invalid characters".to_string()));
+    }
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|_| AppError::Validation("Invalid URL".to_string()))?;
+    if parsed.scheme() != "https" {
+        return Err(AppError::Validation(
+            "Only https:// URLs are allowed".to_string(),
+        ));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(AppError::Validation(
+            "URL must not contain credentials".to_string(),
+        ));
+    }
+    let host = parsed
+        .host_str()
+        .map(|h| h.to_ascii_lowercase())
+        .unwrap_or_default();
+    if host != "warframe.market" && host != "riven.market" {
+        return Err(AppError::Validation(
+            "Only warframe.market and riven.market URLs are allowed".to_string(),
+        ));
+    }
+    Ok(parsed)
+}
+
+#[tauri::command]
+pub async fn open_external_url(url: String) -> Result<(), AppError> {
+    let parsed = validate_external_url(&url)?;
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", parsed.as_str()])
+            .spawn()
+            .map_err(|e| AppError::Internal(format!("Failed to open URL: {e}")))?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = parsed;
+        return Err(AppError::Internal(
+            "External URL launching is only supported on Windows".to_string(),
+        ));
+    }
+    Ok(())
 }

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use crate::error::AppError;
+use crate::riven::models::{RivenCatalogCache, RivenSniperConfig};
 use crate::wfm::models::{DiscordSettings, ImageCacheStats, ItemsCache, ProxySettings};
 
 const KEYRING_SERVICE: &str = "warframe-market-helper";
@@ -16,6 +17,8 @@ const FAVORITES_FILE: &str = "favorites.json";
 const UI_SETTINGS_FILE: &str = "ui_settings.json";
 const PROXY_SETTINGS_FILE: &str = "proxy_settings.json";
 const DISCORD_SETTINGS_FILE: &str = "discord_settings.json";
+const RIVEN_CATALOG_CACHE_FILE: &str = "riven_catalog_cache.json";
+const RIVEN_SNIPERS_FILE: &str = "riven_snipers.json";
 const IMAGE_CACHE_DIR: &str = "image_cache";
 
 pub const ITEMS_CACHE_TTL_SECS: i64 = 86_400;
@@ -201,6 +204,55 @@ pub fn save_discord_settings(data_dir: &Path, settings: &DiscordSettings) -> Res
     let content = serde_json::to_string_pretty(settings)?;
     fs::write(&path, content)
         .map_err(|e| AppError::Storage(format!("Failed to write Discord settings: {e}")))
+}
+
+pub fn is_riven_catalog_fresh(cache: &RivenCatalogCache, now_unix: i64) -> bool {
+    let age = now_unix.saturating_sub(cache.fetched_at_unix);
+    age >= 0 && age < ITEMS_CACHE_TTL_SECS
+}
+
+pub fn load_riven_catalog_cache(data_dir: &Path) -> Result<Option<RivenCatalogCache>, AppError> {
+    let path = data_dir.join(RIVEN_CATALOG_CACHE_FILE);
+    if !path.exists() {
+        return Ok(None);
+    }
+    let content = fs::read_to_string(&path)
+        .map_err(|e| AppError::Storage(format!("Failed to read riven catalog cache: {e}")))?;
+    let cache: RivenCatalogCache = serde_json::from_str(&content)?;
+    Ok(Some(cache))
+}
+
+pub fn save_riven_catalog_cache(
+    data_dir: &Path,
+    cache: &RivenCatalogCache,
+) -> Result<(), AppError> {
+    ensure_dir(data_dir)?;
+    let path = data_dir.join(RIVEN_CATALOG_CACHE_FILE);
+    let content = serde_json::to_string(cache)?;
+    fs::write(&path, content)
+        .map_err(|e| AppError::Storage(format!("Failed to write riven catalog cache: {e}")))
+}
+
+pub fn load_riven_snipers(data_dir: &Path) -> Result<Vec<RivenSniperConfig>, AppError> {
+    let path = data_dir.join(RIVEN_SNIPERS_FILE);
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let content = fs::read_to_string(&path)
+        .map_err(|e| AppError::Storage(format!("Failed to read riven snipers: {e}")))?;
+    let configs: Vec<RivenSniperConfig> = serde_json::from_str(&content)?;
+    Ok(configs)
+}
+
+pub fn save_riven_snipers(
+    data_dir: &Path,
+    configs: &[RivenSniperConfig],
+) -> Result<(), AppError> {
+    ensure_dir(data_dir)?;
+    let path = data_dir.join(RIVEN_SNIPERS_FILE);
+    let content = serde_json::to_string_pretty(configs)?;
+    fs::write(&path, content)
+        .map_err(|e| AppError::Storage(format!("Failed to write riven snipers: {e}")))
 }
 
 fn fnv1a_64(bytes: &[u8], seed: u64) -> u64 {
@@ -439,6 +491,7 @@ mod tests {
         assert!(default_loaded.notify_trade_closed);
         assert!(default_loaded.notify_auth_expired);
         assert!(default_loaded.notify_ws_disconnect);
+        assert!(default_loaded.notify_riven_sniper);
         assert!(default_loaded.mention_user_id.is_none());
 
         let custom = DiscordSettings {
@@ -446,11 +499,90 @@ mod tests {
             notify_trade_closed: true,
             notify_auth_expired: false,
             notify_ws_disconnect: true,
+            notify_riven_sniper: false,
             mention_user_id: Some("123456789012345678".to_string()),
         };
         save_discord_settings(dir.path(), &custom).unwrap();
         let loaded = load_discord_settings(dir.path()).unwrap();
         assert_eq!(loaded, custom);
+    }
+
+    #[test]
+    fn riven_catalog_cache_round_trip_and_ttl() {
+        use crate::riven::models::{RivenAttributeMeta, RivenWeapon};
+
+        let dir = TempDir::new("riven_catalog");
+        assert!(load_riven_catalog_cache(dir.path()).unwrap().is_none());
+
+        let cache = RivenCatalogCache {
+            fetched_at_unix: 1_700_000_000,
+            weapons: vec![RivenWeapon {
+                id: "w1".to_string(),
+                slug: "torid".to_string(),
+                name: "Torid".to_string(),
+                group: Some("primary".to_string()),
+                riven_type: Some("rifle".to_string()),
+                disposition: Some(1.3),
+                req_mastery_rank: Some(4),
+                icon: None,
+                thumb: Some("items/images/en/thumbs/torid.webp".to_string()),
+            }],
+            attributes: vec![RivenAttributeMeta {
+                id: "a1".to_string(),
+                slug: "critical_chance".to_string(),
+                name: "Critical Chance".to_string(),
+                group: Some("default".to_string()),
+                prefix: Some("Crita".to_string()),
+                suffix: Some("cron".to_string()),
+                unit: Some("percent".to_string()),
+                positive_only: false,
+                positive_is_negative: false,
+                exclusive_to: vec![],
+            }],
+        };
+
+        save_riven_catalog_cache(dir.path(), &cache).unwrap();
+        let loaded = load_riven_catalog_cache(dir.path()).unwrap().unwrap();
+        assert_eq!(loaded.fetched_at_unix, cache.fetched_at_unix);
+        assert_eq!(loaded.weapons, cache.weapons);
+        assert_eq!(loaded.attributes, cache.attributes);
+
+        assert!(is_riven_catalog_fresh(&loaded, 1_700_000_000 + 120));
+        assert!(!is_riven_catalog_fresh(
+            &loaded,
+            1_700_000_000 + ITEMS_CACHE_TTL_SECS
+        ));
+    }
+
+    #[test]
+    fn riven_snipers_round_trip() {
+        use crate::riven::models::{RivenSearchFilter, RivenStatFilter};
+
+        let dir = TempDir::new("riven_snipers");
+        assert!(load_riven_snipers(dir.path()).unwrap().is_empty());
+
+        let configs = vec![RivenSniperConfig {
+            id: "s1".to_string(),
+            name: "Torid God Roll".to_string(),
+            enabled: true,
+            poll_interval_secs: 60,
+            filter: RivenSearchFilter {
+                weapon_slug: Some("torid".to_string()),
+                positive_stats: vec![RivenStatFilter {
+                    slug: "critical_chance".to_string(),
+                    required: true,
+                }],
+                max_price: Some(2500),
+                ..Default::default()
+            },
+            notify_discord: true,
+            mention_user: true,
+            created_at_ms: 1_700_000_000_000,
+        }];
+
+        save_riven_snipers(dir.path(), &configs).unwrap();
+        let loaded = load_riven_snipers(dir.path()).unwrap();
+        assert_eq!(loaded, configs);
     }
 
     #[test]

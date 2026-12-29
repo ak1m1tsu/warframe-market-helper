@@ -8,6 +8,9 @@ use tokio::sync::{Mutex, RwLock};
 
 use crate::discord::DiscordNotifier;
 use crate::logger::AppLogger;
+use crate::riven::models::RivenCatalogCache;
+use crate::riven::riven_market::RivenMarketClient;
+use crate::riven::sniper::RivenSniperManager;
 use crate::storage;
 use crate::tray;
 use crate::wfm::http::WfmHttpClient;
@@ -18,6 +21,8 @@ use crate::wfm::ws::WsManager;
 
 pub struct AppState {
     pub http: WfmHttpClient,
+    pub riven_market: RivenMarketClient,
+    pub riven_sniper: RivenSniperManager,
     pub ws: WsManager,
     pub discord: DiscordNotifier,
     pub logger: AppLogger,
@@ -27,6 +32,7 @@ pub struct AppState {
     pub status: RwLock<UserStatus>,
     pub ws_state: RwLock<WsConnectionState>,
     pub items_cache: RwLock<Option<ItemsCache>>,
+    pub riven_catalog: Arc<RwLock<Option<RivenCatalogCache>>>,
     pub favorites: RwLock<Vec<String>>,
     pub my_orders: RwLock<Vec<Order>>,
     pub proxy_settings: RwLock<ProxySettings>,
@@ -38,16 +44,21 @@ impl AppState {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         http: WfmHttpClient,
+        riven_market: RivenMarketClient,
+        riven_sniper: RivenSniperManager,
         ws: WsManager,
         discord: DiscordNotifier,
         logger: AppLogger,
         data_dir: PathBuf,
         items_cache: Option<ItemsCache>,
+        riven_catalog: Arc<RwLock<Option<RivenCatalogCache>>>,
         favorites: Vec<String>,
         proxy_settings: ProxySettings,
     ) -> Self {
         Self {
             http,
+            riven_market,
+            riven_sniper,
             ws,
             discord,
             logger,
@@ -57,6 +68,7 @@ impl AppState {
             status: RwLock::new(UserStatus::Invisible),
             ws_state: RwLock::new(WsConnectionState::Disconnected),
             items_cache: RwLock::new(items_cache),
+            riven_catalog,
             favorites: RwLock::new(favorites),
             my_orders: RwLock::new(Vec::new()),
             proxy_settings: RwLock::new(proxy_settings),

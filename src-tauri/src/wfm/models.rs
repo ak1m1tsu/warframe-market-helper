@@ -334,6 +334,8 @@ pub struct DiscordSettings {
     pub notify_auth_expired: bool,
     #[serde(default = "default_true")]
     pub notify_ws_disconnect: bool,
+    #[serde(default = "default_true")]
+    pub notify_riven_sniper: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mention_user_id: Option<String>,
 }
@@ -345,6 +347,7 @@ impl Default for DiscordSettings {
             notify_trade_closed: true,
             notify_auth_expired: true,
             notify_ws_disconnect: true,
+            notify_riven_sniper: true,
             mention_user_id: None,
         }
     }
@@ -381,6 +384,8 @@ pub struct SaveDiscordSettingsRequest {
     pub notify_trade_closed: bool,
     pub notify_auth_expired: bool,
     pub notify_ws_disconnect: bool,
+    #[serde(default = "default_true")]
+    pub notify_riven_sniper: bool,
     #[serde(default)]
     pub mention_user_id: Option<String>,
     #[serde(default)]

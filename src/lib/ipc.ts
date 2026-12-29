@@ -15,6 +15,11 @@ import {
   type Order,
   type OrderWithUser,
   type ProxySettings,
+  type RivenCatalogResponse,
+  type RivenSearchFilter,
+  type RivenSearchResponse,
+  type RivenSniperConfig,
+  type RivenSniperSnapshot,
   type SaveDiscordSettingsRequest,
   type Transaction,
   type UpdateOrderRequest,
@@ -164,6 +169,62 @@ export function saveDiscordSettings(
 
 export function testDiscordWebhook(): Promise<DiscordConfigView> {
   return invoke<DiscordConfigView>("test_discord_webhook");
+}
+
+export function getRivenCatalog(
+  forceRefresh: boolean,
+): Promise<RivenCatalogResponse> {
+  return invoke<RivenCatalogResponse>("get_riven_catalog", { forceRefresh });
+}
+
+export function searchRivens(
+  filter: RivenSearchFilter,
+): Promise<RivenSearchResponse> {
+  return invoke<RivenSearchResponse>("search_rivens", { filter });
+}
+
+export function getRivenSnipers(): Promise<RivenSniperSnapshot> {
+  return invoke<RivenSniperSnapshot>("get_riven_snipers");
+}
+
+export function saveRivenSniper(
+  config: RivenSniperConfig,
+): Promise<RivenSniperSnapshot> {
+  return invoke<RivenSniperSnapshot>("save_riven_sniper", { config });
+}
+
+export function toggleRivenSniper(
+  id: string,
+  enabled: boolean,
+): Promise<RivenSniperSnapshot> {
+  return invoke<RivenSniperSnapshot>("toggle_riven_sniper", { id, enabled });
+}
+
+export function deleteRivenSniper(id: string): Promise<RivenSniperSnapshot> {
+  return invoke<RivenSniperSnapshot>("delete_riven_sniper", { id });
+}
+
+export function scanRivenSniperNow(id: string): Promise<RivenSniperSnapshot> {
+  return invoke<RivenSniperSnapshot>("scan_riven_sniper_now", { id });
+}
+
+export function clearRivenSniperHits(): Promise<RivenSniperSnapshot> {
+  return invoke<RivenSniperSnapshot>("clear_riven_sniper_hits");
+}
+
+export function openExternalUrl(url: string): Promise<void> {
+  return invoke<void>("open_external_url", { url });
+}
+
+export function onRivenSniperUpdate(
+  handler: (snapshot: RivenSniperSnapshot) => void,
+): Promise<UnlistenFn> {
+  return listen<RivenSniperSnapshot>(
+    WFM_EVENTS.RIVEN_SNIPER_UPDATE,
+    (event) => {
+      handler(event.payload);
+    },
+  );
 }
 
 export function onDiscordStatus(
