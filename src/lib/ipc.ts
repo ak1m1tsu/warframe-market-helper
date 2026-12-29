@@ -1,0 +1,140 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import {
+  WFM_EVENTS,
+  type AppErrorPayload,
+  type AuthSessionInfo,
+  type CreateOrderRequest,
+  type ItemsResponse,
+  type MarketCheckResult,
+  type Order,
+  type OrderWithUser,
+  type Transaction,
+  type UpdateOrderRequest,
+  type UserStatus,
+  type WsConnectionState,
+} from "../types/wfm";
+
+export function formatIpcError(err: unknown): string {
+  if (typeof err === "string") return err;
+  if (err && typeof err === "object") {
+    const maybe = err as Partial<AppErrorPayload> & { message?: unknown };
+    if (typeof maybe.message === "string" && maybe.message.length > 0) {
+      return maybe.message;
+    }
+  }
+  if (err instanceof Error) return err.message;
+  return "An unexpected error occurred.";
+}
+
+export function bootstrapSession(): Promise<AuthSessionInfo> {
+  return invoke<AuthSessionInfo>("bootstrap_session");
+}
+
+export function signInPassword(
+  email: string,
+  password: string,
+): Promise<AuthSessionInfo> {
+  return invoke<AuthSessionInfo>("sign_in_password", { email, password });
+}
+
+export function signInToken(token: string): Promise<AuthSessionInfo> {
+  return invoke<AuthSessionInfo>("sign_in_token", { token });
+}
+
+export function signOut(): Promise<void> {
+  return invoke<void>("sign_out");
+}
+
+export function setStatus(status: UserStatus): Promise<UserStatus> {
+  return invoke<UserStatus>("set_status", { status });
+}
+
+export function getItems(forceRefresh: boolean): Promise<ItemsResponse> {
+  return invoke<ItemsResponse>("get_items", { forceRefresh });
+}
+
+export function getFavorites(): Promise<string[]> {
+  return invoke<string[]>("get_favorites");
+}
+
+export function toggleFavorite(slug: string): Promise<string[]> {
+  return invoke<string[]>("toggle_favorite", { slug });
+}
+
+export function getItemOrders(slug: string): Promise<OrderWithUser[]> {
+  return invoke<OrderWithUser[]>("get_item_orders", { slug });
+}
+
+export function getMyOrders(): Promise<Order[]> {
+  return invoke<Order[]>("get_my_orders");
+}
+
+export function createOrder(req: CreateOrderRequest): Promise<Order> {
+  return invoke<Order>("create_order", { req });
+}
+
+export function updateOrder(
+  id: string,
+  req: UpdateOrderRequest,
+): Promise<Order> {
+  return invoke<Order>("update_order", { id, req });
+}
+
+export function closeOrder(id: string, quantity: number): Promise<Transaction> {
+  return invoke<Transaction>("close_order", { id, quantity });
+}
+
+export function deleteOrder(id: string): Promise<void> {
+  return invoke<void>("delete_order", { id });
+}
+
+export function checkMarketForOrder(
+  orderId: string,
+  itemSlug: string,
+): Promise<MarketCheckResult> {
+  return invoke<MarketCheckResult>("check_market_for_order", {
+    orderId,
+    itemSlug,
+  });
+}
+
+export function onWsState(
+  handler: (state: WsConnectionState) => void,
+): Promise<UnlistenFn> {
+  return listen<WsConnectionState>(WFM_EVENTS.WS_STATE, (event) => {
+    handler(event.payload);
+  });
+}
+
+export function onStatusChanged(
+  handler: (status: UserStatus) => void,
+): Promise<UnlistenFn> {
+  return listen<UserStatus>(WFM_EVENTS.STATUS_CHANGED, (event) => {
+    handler(event.payload);
+  });
+}
+
+export function onAuthExpired(
+  handler: (payload: AppErrorPayload | string | null) => void,
+): Promise<UnlistenFn> {
+  return listen<AppErrorPayload | string | null>(
+    WFM_EVENTS.AUTH_EXPIRED,
+    (event) => {
+      handler(event.payload);
+    },
+  );
+}
+
+export async function copyToClipboard(text: string): Promise<void> {
+  try {
+    await writeText(text);
+  } catch {
+    if (navigator?.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      throw new Error("Clipboard API is unavailable.");
+    }
+  }
+}
