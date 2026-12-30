@@ -7,7 +7,7 @@ VERSION ?=
 
 .PHONY: help install dev dev-ui typecheck test-ui test-rust test-live test \
 	check-rust clippy check build-ui build build-signed version tag-release tag-dev \
-	clean-ui clean-rust
+	push-release ci-release ci-dev release-status clean-ui clean-rust
 
 help: ## Show available targets
 	@Write-Host "Warframe Market Helper - Makefile targets:" -ForegroundColor Cyan
@@ -63,6 +63,21 @@ tag-release: ## Bump version, commit, and tag vX.Y.Z (requires VERSION=X.Y.Z; pa
 
 tag-dev: ## Create local annotated dev tag v<version>-<short_sha> on dev branch
 	pwsh -NoProfile -File scripts/release.ps1 -Mode dev $(ARGS)
+
+push-release: ## Push current branch and tag vX.Y.Z to origin (requires VERSION=X.Y.Z; pass ARGS="--dry-run")
+	@if ([string]::IsNullOrWhiteSpace('$(VERSION)')) { [Console]::Error.WriteLine('Error: VERSION is required (e.g. make push-release VERSION=0.2.0)'); exit 1 }
+	@$$remote = (git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>$$null); if ($$LASTEXITCODE -eq 0 -and $$remote -match '^origin/(.+)$$') { $$target = $$Matches[1] } else { $$target = (git rev-parse --abbrev-ref HEAD).Trim() }; git push origin "HEAD:$$target" "v$(VERSION)" $(ARGS)
+
+ci-release: ## Dispatch Release (Stable) GitHub Actions workflow (requires VERSION=X.Y.Z)
+	@if ([string]::IsNullOrWhiteSpace('$(VERSION)')) { [Console]::Error.WriteLine('Error: VERSION is required (e.g. make ci-release VERSION=0.2.0)'); exit 1 }
+	gh workflow run release-stable.yml -f tag=v$(VERSION) $(ARGS)
+
+ci-dev: ## Dispatch Release (Dev Channel) GitHub Actions workflow
+	gh workflow run release-dev.yml $(ARGS)
+
+release-status: ## Show recent GitHub Actions runs and releases
+	gh run list --limit 10
+	gh release list --limit 5
 
 clean-ui: ## Remove frontend dist/ build output
 	if (Test-Path dist) { Remove-Item -Recurse -Force dist }
