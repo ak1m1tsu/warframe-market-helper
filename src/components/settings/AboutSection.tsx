@@ -40,11 +40,11 @@ export function AboutSection({ onNotify }: AboutSectionProps) {
   }
 
   return (
-    <div className="flex-1 space-y-5 overflow-y-auto p-4 text-sm">
+    <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
       {/* Application */}
       <section
         style={{ borderRadius: "var(--ui-radius)" }}
-        className="space-y-2 border border-border bg-canvas p-3.5"
+        className="space-y-2 border border-border bg-canvas/50 p-4"
       >
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-foreground">
@@ -63,13 +63,16 @@ export function AboutSection({ onNotify }: AboutSectionProps) {
       </section>
 
       {/* Repository */}
-      <section className="space-y-2.5">
+      <section
+        style={{ borderRadius: "var(--ui-radius)" }}
+        className="space-y-3 border border-border bg-canvas/50 p-4"
+      >
         <h3 className="text-xs font-semibold tracking-wider text-muted uppercase">
           Repository
         </h3>
         <div
           style={{ borderRadius: "var(--ui-radius)" }}
-          className="space-y-3 border border-border bg-canvas p-3.5"
+          className="space-y-3 border border-border/70 bg-canvas p-3.5"
         >
           <div className="break-all font-mono text-xs text-foreground">
             {APP_INFO.repositoryUrl}
@@ -103,13 +106,16 @@ export function AboutSection({ onNotify }: AboutSectionProps) {
       </section>
 
       {/* Credits */}
-      <section className="space-y-2.5">
+      <section
+        style={{ borderRadius: "var(--ui-radius)" }}
+        className="space-y-3 border border-border bg-canvas/50 p-4"
+      >
         <h3 className="text-xs font-semibold tracking-wider text-muted uppercase">
           Credits
         </h3>
         <div
           style={{ borderRadius: "var(--ui-radius)" }}
-          className="space-y-3 border border-border bg-canvas p-3.5"
+          className="space-y-3 border border-border/70 bg-canvas p-3.5"
         >
           {APP_INFO.credits.map((group) => (
             <div key={group.role} className="space-y-1">

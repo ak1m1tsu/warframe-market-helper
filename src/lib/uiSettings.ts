@@ -96,7 +96,7 @@ export const UI_THEME_PRESETS: UiThemePreset[] = [
 
 export const DEFAULT_UI_SETTINGS: UiSettings = {
   version: 1,
-  scale: 1.11,
+  scale: 1.0,
   density: "comfortable",
   fontPreset: "mono",
   customFont: "",

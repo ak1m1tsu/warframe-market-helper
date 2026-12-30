@@ -1,4 +1,4 @@
-import { LogIn, LogOut, SlidersHorizontal } from "lucide-react";
+import { LogIn, LogOut, Settings } from "lucide-react";
 import type { UserPrivate } from "../../types/wfm";
 
 interface AccountActionsProps {
@@ -36,15 +36,15 @@ export function AccountActions({
         type="button"
         onClick={onSettingsClick}
         style={{ borderRadius: "var(--ui-radius)" }}
-        className="relative flex h-7 w-7 shrink-0 items-center justify-center text-muted transition-colors hover:bg-elevated/70 hover:text-cyan focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan"
+        className="relative flex h-7 w-7 shrink-0 items-center justify-center border border-border bg-elevated/60 text-muted transition-colors hover:border-cyan/60 hover:bg-elevated hover:text-cyan focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-cyan"
         title="Customize UI & Cache Settings"
         aria-label="UI Settings"
       >
-        <SlidersHorizontal className="h-3.5 w-3.5" />
+        <Settings className="h-3.5 w-3.5" />
         {hasUpdateAvailable && (
           <span
             data-testid="settings-update-dot"
-            className="pointer-events-none absolute top-1 right-1 h-2 w-2 rounded-full bg-cyan ring-1 ring-surface"
+            className="pointer-events-none absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-cyan ring-1 ring-surface"
             title="Update available"
           />
         )}

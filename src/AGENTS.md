@@ -9,7 +9,7 @@
 - `lib/filters.ts` (+ `.test.ts`): Order filtering/sorting, `BulkFilter`, attribute helpers (`hasItemBulk`, `isBulkOrder`, `getOrderPerTrade`, `getOrderTradeTotal`, rank/subtype/stars).
 - `lib/whisper.ts` (+ `.test.ts`): In-game `/w` message formatting (single and bulk `Mx "<Item>" for Xp (Np each)`).
 - `lib/orderForm.ts` (+ `.test.ts`): 4-way order creation mode helpers (`sell`, `buy`, `bulk_sell`, `bulk_buy`), bulk preview math, and `CreateOrderRequest` validation (`perTrade >= 2`, `quantity % perTrade === 0`).
-- `lib/uiSettings.ts` (+ `.test.ts`): UI customization schema, defaults (`scale: 1.11`, `mono`, `thumbSize: 64`, `borderRadius: 5`, `1160x820`, `ordersCacheTtlSec: 60`), CSS var application, JSON import/export.
+- `lib/uiSettings.ts` (+ `.test.ts`): UI customization schema, defaults (`scale: 1.0`, `mono`, `thumbSize: 64`, `borderRadius: 5`, `1160x820`, `ordersCacheTtlSec: 60`), CSS var application, JSON import/export.
 - `lib/imageCache.ts`: In-memory blob URL cache + deduped fetches over `get_cached_image`.
 - `lib/ordersCache.ts`: In-memory TTL cache for `get_item_orders` (shared by Market and Compare).
 - `components/TopBar.tsx`: Nav tabs, user status dropdown, clickable WS status pill (`reconnect_ws`), Settings trigger (with `hasUpdateAvailable` indicator dot).

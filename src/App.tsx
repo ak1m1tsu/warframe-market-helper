@@ -54,6 +54,10 @@ export function App() {
     applyUiSettingsToDom(initial);
     return initial;
   });
+  const [savedUiSettings, setSavedUiSettings] = useState<UiSettings>(() =>
+    loadLocalUiSettings(),
+  );
+  const [uiSettingsSaving, setUiSettingsSaving] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const [proxySettings, setProxySettings] = useState<ProxySettings>({
@@ -85,6 +89,8 @@ export function App() {
     lastUpdateCheck?.status === "available" && Boolean(lastUpdateCheck.update);
   const settingsSaveTimerRef = useRef<number | null>(null);
   const settingsHydratedRef = useRef(false);
+  const latestUiSettingsRef = useRef<UiSettings>(uiSettings);
+  latestUiSettingsRef.current = uiSettings;
 
   // Session state
   const [session, setSession] = useState<AuthSessionInfo>({
@@ -159,7 +165,34 @@ export function App() {
     [dismissToast],
   );
 
-  // Apply and persist UI settings on change
+  const handleSaveUiSettings = useCallback(
+    async (next: UiSettings, showToast = true) => {
+      if (settingsSaveTimerRef.current !== null) {
+        window.clearTimeout(settingsSaveTimerRef.current);
+        settingsSaveTimerRef.current = null;
+      }
+      setUiSettingsSaving(true);
+      try {
+        const serialized = serializeUiSettings(next);
+        saveLocalUiSettings(next);
+        await ipc.saveUiSettings(serialized);
+        setSavedUiSettings(next);
+        if (showToast) {
+          pushToast("Appearance settings saved.", "success");
+        }
+      } catch (err) {
+        if (showToast) {
+          pushToast(ipc.formatIpcError(err), "error");
+        }
+        throw err;
+      } finally {
+        setUiSettingsSaving(false);
+      }
+    },
+    [pushToast],
+  );
+
+  // Apply live preview immediately; flush debounced disk save & protect against quick exit
   useEffect(() => {
     applyUiSettingsToDom(uiSettings);
     saveLocalUiSettings(uiSettings);
@@ -168,18 +201,43 @@ export function App() {
     if (settingsSaveTimerRef.current !== null) {
       window.clearTimeout(settingsSaveTimerRef.current);
     }
+    const snapshot = uiSettings;
     settingsSaveTimerRef.current = window.setTimeout(() => {
-      ipc.saveUiSettings(serializeUiSettings(uiSettings)).catch(() => {
-        // Non-fatal outside Tauri runtime
-      });
+      settingsSaveTimerRef.current = null;
+      ipc
+        .saveUiSettings(serializeUiSettings(snapshot))
+        .then(() => {
+          setSavedUiSettings(snapshot);
+        })
+        .catch(() => {
+          // Non-fatal outside Tauri runtime; explicit Save button surfaces errors
+        });
     }, 300);
 
     return () => {
       if (settingsSaveTimerRef.current !== null) {
         window.clearTimeout(settingsSaveTimerRef.current);
+        settingsSaveTimerRef.current = null;
       }
     };
   }, [uiSettings]);
+
+  // Flush any pending settings change if the window closes immediately after editing
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      const latest = latestUiSettingsRef.current;
+      saveLocalUiSettings(latest);
+      if (settingsSaveTimerRef.current !== null) {
+        window.clearTimeout(settingsSaveTimerRef.current);
+        settingsSaveTimerRef.current = null;
+        ipc.saveUiSettings(serializeUiSettings(latest)).catch(() => {
+          // Best-effort flush on unload
+        });
+      }
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, []);
 
   const loadCatalog = useCallback(
     async (forceRefresh = false) => {
@@ -306,8 +364,14 @@ export function App() {
         if (active && raw) {
           const parsed = parseUiSettings(raw);
           setUiSettings(parsed);
+          setSavedUiSettings(parsed);
           applyUiSettingsToDom(parsed);
           saveLocalUiSettings(parsed);
+        } else if (active) {
+          // Seed backend ui_settings.json from localStorage/defaults on first run
+          const seed = latestUiSettingsRef.current;
+          ipc.saveUiSettings(serializeUiSettings(seed)).catch(() => {});
+          setSavedUiSettings(seed);
         }
       } catch {
         // Ignore outside Tauri runtime
@@ -964,6 +1028,8 @@ export function App() {
         activeTab={settingsTab}
         onTabChange={setSettingsTab}
         settings={uiSettings}
+        savedSettings={savedUiSettings}
+        uiSettingsSaving={uiSettingsSaving}
         proxySettings={proxySettings}
         discordConfig={discordConfig}
         wsState={session.wsState}
@@ -972,10 +1038,18 @@ export function App() {
         userName={session.user?.ingameName ?? null}
         logs={appLogs}
         onChange={setUiSettings}
+        onSaveUiSettings={(next) => handleSaveUiSettings(next, true)}
         onSaveProxySettings={handleSaveProxySettings}
         onSaveDiscordSettings={handleSaveDiscordSettings}
         onTestDiscordWebhook={handleTestDiscordWebhook}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => {
+          if (settingsSaveTimerRef.current !== null) {
+            void handleSaveUiSettings(latestUiSettingsRef.current, false).catch(
+              () => {},
+            );
+          }
+          setSettingsOpen(false);
+        }}
         onClearOrdersCache={() => {
           invalidateOrdersCache();
           setMarketOrdersFromCache(false);

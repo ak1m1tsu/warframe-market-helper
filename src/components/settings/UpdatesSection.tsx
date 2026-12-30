@@ -115,11 +115,11 @@ export function UpdatesSection({
     lastUpdateCheck?.status === "available" ? lastUpdateCheck.update : undefined;
 
   return (
-    <div className="flex-1 space-y-5 overflow-y-auto p-4 text-sm">
+    <div className="flex-1 space-y-4 overflow-y-auto p-5 text-sm">
       {/* Current Version Card */}
       <section
         style={{ borderRadius: "var(--ui-radius)" }}
-        className="space-y-3 border border-border bg-canvas p-3.5"
+        className="space-y-3 border border-border bg-canvas/50 p-4"
       >
         <div className="flex items-start justify-between gap-2">
           <div className="space-y-0.5">
@@ -180,14 +180,14 @@ export function UpdatesSection({
 
       {/* Available Update Card */}
       {availableUpdate && (
-        <section className="space-y-2.5">
-          <h3 className="text-xs font-semibold tracking-wider text-muted uppercase">
+        <section
+          style={{ borderRadius: "var(--ui-radius)" }}
+          className="space-y-3 border border-cyan/40 bg-canvas/50 p-4"
+        >
+          <h3 className="text-xs font-semibold tracking-wider text-cyan uppercase">
             Update Available
           </h3>
-          <div
-            style={{ borderRadius: "var(--ui-radius)" }}
-            className="space-y-3 border border-cyan/40 bg-canvas p-3.5"
-          >
+          <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="space-y-0.5">
                 <div className="font-mono text-sm font-semibold text-cyan">
@@ -279,7 +279,10 @@ export function UpdatesSection({
       )}
 
       {/* Update Preferences */}
-      <section className="space-y-2.5">
+      <section
+        style={{ borderRadius: "var(--ui-radius)" }}
+        className="space-y-3 border border-border bg-canvas/50 p-4"
+      >
         <h3 className="text-xs font-semibold tracking-wider text-muted uppercase">
           Update Preferences
         </h3>

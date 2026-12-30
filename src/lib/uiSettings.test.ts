@@ -7,7 +7,7 @@ import {
 
 describe("uiSettings", () => {
   it("matches the exported default UI settings", () => {
-    expect(DEFAULT_UI_SETTINGS.scale).toBe(1.11);
+    expect(DEFAULT_UI_SETTINGS.scale).toBe(1.0);
     expect(DEFAULT_UI_SETTINGS.fontPreset).toBe("mono");
     expect(DEFAULT_UI_SETTINGS.maxContentWidth).toBe(0);
     expect(DEFAULT_UI_SETTINGS.thumbSize).toBe(64);
