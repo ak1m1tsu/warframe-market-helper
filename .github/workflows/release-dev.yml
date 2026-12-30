@@ -54,6 +54,7 @@ jobs:
           $ErrorActionPreference = "Continue"
           & gh release view "$Tag" *> $null
           $alreadyPublished = ($LASTEXITCODE -eq 0)
+          $global:LASTEXITCODE = 0
           $ErrorActionPreference = $prevEap
 
           if ($alreadyPublished) {
