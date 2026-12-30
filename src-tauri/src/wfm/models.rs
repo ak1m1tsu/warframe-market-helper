@@ -409,6 +409,82 @@ pub struct ItemsCache {
     pub items: Vec<ItemShort>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    Stable,
+    Dev,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateSettings {
+    #[serde(default = "default_true")]
+    pub auto_check_enabled: bool,
+    #[serde(default)]
+    pub include_dev_builds: bool,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            auto_check_enabled: true,
+            include_dev_builds: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateAvailableInfo {
+    pub version: String,
+    pub display_tag: String,
+    pub channel: UpdateChannel,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pub_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateCheckStatus {
+    UpToDate,
+    Available,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckResult {
+    pub status: UpdateCheckStatus,
+    pub current_version: String,
+    pub current_display_tag: String,
+    pub current_channel: UpdateChannel,
+    pub checked_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<UpdateAvailableInfo>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateProgressStage {
+    Started,
+    Downloading,
+    Installing,
+    Finished,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProgressEvent {
+    pub stage: UpdateProgressStage,
+    pub downloaded_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<u8>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -538,5 +614,113 @@ mod tests {
         bad_multiple.per_trade = Some(6);
         bad_multiple.quantity = 10;
         assert!(bad_multiple.validate().is_err());
+    }
+
+    #[test]
+    fn update_models_serialize_camel_case_and_skip_none() {
+        assert_eq!(
+            serde_json::to_value(UpdateSettings::default()).unwrap(),
+            serde_json::json!({
+                "autoCheckEnabled": true,
+                "includeDevBuilds": false
+            })
+        );
+
+        let info = UpdateAvailableInfo {
+            version: "0.2.0".to_string(),
+            display_tag: "v0.2.0".to_string(),
+            channel: UpdateChannel::Stable,
+            pub_date: None,
+            notes: None,
+        };
+        let info_val = serde_json::to_value(&info).unwrap();
+        let info_obj = info_val.as_object().unwrap();
+        assert_eq!(
+            info_obj.get("version").and_then(|v| v.as_str()),
+            Some("0.2.0")
+        );
+        assert_eq!(
+            info_obj.get("displayTag").and_then(|v| v.as_str()),
+            Some("v0.2.0")
+        );
+        assert_eq!(
+            info_obj.get("channel").and_then(|v| v.as_str()),
+            Some("stable")
+        );
+        assert!(!info_obj.contains_key("pubDate"));
+        assert!(!info_obj.contains_key("notes"));
+
+        let check_res = UpdateCheckResult {
+            status: UpdateCheckStatus::UpToDate,
+            current_version: "0.1.0".to_string(),
+            current_display_tag: "v0.1.0".to_string(),
+            current_channel: UpdateChannel::Stable,
+            checked_at_ms: 1_700_000_000_000,
+            update: None,
+        };
+        let res_val = serde_json::to_value(&check_res).unwrap();
+        let res_obj = res_val.as_object().unwrap();
+        assert_eq!(
+            res_obj.get("status").and_then(|v| v.as_str()),
+            Some("up_to_date")
+        );
+        assert_eq!(
+            res_obj.get("currentVersion").and_then(|v| v.as_str()),
+            Some("0.1.0")
+        );
+        assert_eq!(
+            res_obj.get("currentDisplayTag").and_then(|v| v.as_str()),
+            Some("v0.1.0")
+        );
+        assert_eq!(
+            res_obj.get("currentChannel").and_then(|v| v.as_str()),
+            Some("stable")
+        );
+        assert_eq!(
+            res_obj.get("checkedAtMs").and_then(|v| v.as_i64()),
+            Some(1_700_000_000_000i64)
+        );
+        assert!(!res_obj.contains_key("update"));
+
+        assert_eq!(
+            serde_json::to_value(UpdateCheckStatus::Available).unwrap(),
+            serde_json::json!("available")
+        );
+        assert_eq!(
+            serde_json::to_value(UpdateChannel::Dev).unwrap(),
+            serde_json::json!("dev")
+        );
+
+        let progress = UpdateProgressEvent {
+            stage: UpdateProgressStage::Downloading,
+            downloaded_bytes: 2048,
+            total_bytes: None,
+            percent: None,
+        };
+        let prog_val = serde_json::to_value(&progress).unwrap();
+        let prog_obj = prog_val.as_object().unwrap();
+        assert_eq!(
+            prog_obj.get("stage").and_then(|v| v.as_str()),
+            Some("downloading")
+        );
+        assert_eq!(
+            prog_obj.get("downloadedBytes").and_then(|v| v.as_u64()),
+            Some(2048)
+        );
+        assert!(!prog_obj.contains_key("totalBytes"));
+        assert!(!prog_obj.contains_key("percent"));
+
+        assert_eq!(
+            serde_json::to_value(UpdateProgressStage::Started).unwrap(),
+            serde_json::json!("started")
+        );
+        assert_eq!(
+            serde_json::to_value(UpdateProgressStage::Installing).unwrap(),
+            serde_json::json!("installing")
+        );
+        assert_eq!(
+            serde_json::to_value(UpdateProgressStage::Finished).unwrap(),
+            serde_json::json!("finished")
+        );
     }
 }

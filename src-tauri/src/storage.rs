@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::riven::models::{RivenCatalogCache, RivenSniperConfig};
-use crate::wfm::models::{DiscordSettings, ImageCacheStats, ItemsCache, ProxySettings};
+use crate::wfm::models::{DiscordSettings, ImageCacheStats, ItemsCache, ProxySettings, UpdateSettings};
 
 const KEYRING_SERVICE: &str = "warframe-market-helper";
 const KEYRING_USERNAME: &str = "wfm-jwt";
@@ -17,6 +17,7 @@ const FAVORITES_FILE: &str = "favorites.json";
 const UI_SETTINGS_FILE: &str = "ui_settings.json";
 const PROXY_SETTINGS_FILE: &str = "proxy_settings.json";
 const DISCORD_SETTINGS_FILE: &str = "discord_settings.json";
+const UPDATE_SETTINGS_FILE: &str = "update_settings.json";
 const RIVEN_CATALOG_CACHE_FILE: &str = "riven_catalog_cache.json";
 const RIVEN_SNIPERS_FILE: &str = "riven_snipers.json";
 const IMAGE_CACHE_DIR: &str = "image_cache";
@@ -204,6 +205,25 @@ pub fn save_discord_settings(data_dir: &Path, settings: &DiscordSettings) -> Res
     let content = serde_json::to_string_pretty(settings)?;
     fs::write(&path, content)
         .map_err(|e| AppError::Storage(format!("Failed to write Discord settings: {e}")))
+}
+
+pub fn load_update_settings(data_dir: &Path) -> Result<UpdateSettings, AppError> {
+    let path = data_dir.join(UPDATE_SETTINGS_FILE);
+    if !path.exists() {
+        return Ok(UpdateSettings::default());
+    }
+    let content = fs::read_to_string(&path)
+        .map_err(|e| AppError::Storage(format!("Failed to read update settings: {e}")))?;
+    let settings: UpdateSettings = serde_json::from_str(&content)?;
+    Ok(settings)
+}
+
+pub fn save_update_settings(data_dir: &Path, settings: &UpdateSettings) -> Result<(), AppError> {
+    ensure_dir(data_dir)?;
+    let path = data_dir.join(UPDATE_SETTINGS_FILE);
+    let content = serde_json::to_string_pretty(settings)?;
+    fs::write(&path, content)
+        .map_err(|e| AppError::Storage(format!("Failed to write update settings: {e}")))
 }
 
 pub fn is_riven_catalog_fresh(cache: &RivenCatalogCache, now_unix: i64) -> bool {
@@ -607,5 +627,29 @@ mod tests {
         assert_eq!(cleared.file_count, 0);
         assert_eq!(cleared.total_bytes, 0);
         assert!(read_cached_image(dir.path(), asset).unwrap().is_none());
+    }
+
+    #[test]
+    fn update_settings_round_trip() {
+        use crate::wfm::models::UpdateSettings;
+
+        let dir = TempDir::new("update_settings");
+        assert!(!dir.path().join("update_settings.json").exists());
+
+        let default_loaded = load_update_settings(dir.path()).unwrap();
+        assert_eq!(default_loaded, UpdateSettings::default());
+        assert!(default_loaded.auto_check_enabled);
+        assert!(!default_loaded.include_dev_builds);
+
+        let custom = UpdateSettings {
+            auto_check_enabled: false,
+            include_dev_builds: true,
+        };
+        save_update_settings(dir.path(), &custom).unwrap();
+        assert!(dir.path().join("update_settings.json").exists());
+        assert!(!dir.path().join("ui_settings.json").exists());
+
+        let loaded = load_update_settings(dir.path()).unwrap();
+        assert_eq!(loaded, custom);
     }
 }

@@ -13,6 +13,7 @@ use crate::riven::riven_market::RivenMarketClient;
 use crate::riven::sniper::RivenSniperManager;
 use crate::storage;
 use crate::tray;
+use crate::updater::UpdaterManager;
 use crate::wfm::http::WfmHttpClient;
 use crate::wfm::models::{
     ItemsCache, Order, ProxySettings, UserPrivate, UserStatus, WsConnectionState,
@@ -25,6 +26,7 @@ pub struct AppState {
     pub riven_sniper: RivenSniperManager,
     pub ws: WsManager,
     pub discord: DiscordNotifier,
+    pub updater: UpdaterManager,
     pub logger: AppLogger,
     pub data_dir: PathBuf,
     pub token: RwLock<Option<String>>,
@@ -48,6 +50,7 @@ impl AppState {
         riven_sniper: RivenSniperManager,
         ws: WsManager,
         discord: DiscordNotifier,
+        updater: UpdaterManager,
         logger: AppLogger,
         data_dir: PathBuf,
         items_cache: Option<ItemsCache>,
@@ -61,6 +64,7 @@ impl AppState {
             riven_sniper,
             ws,
             discord,
+            updater,
             logger,
             data_dir,
             token: RwLock::new(None),

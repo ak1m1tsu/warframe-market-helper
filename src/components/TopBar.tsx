@@ -21,6 +21,7 @@ export interface TopBarProps {
   onSignOutClick: () => void;
   onSettingsClick: () => void;
   onWsClick: () => void;
+  hasUpdateAvailable?: boolean;
 }
 
 function Hairline() {
@@ -41,6 +42,7 @@ export function TopBar({
   onSignOutClick,
   onSettingsClick,
   onWsClick,
+  hasUpdateAvailable = false,
 }: TopBarProps) {
   return (
     <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-surface px-3.5 py-1.5">
@@ -70,6 +72,7 @@ export function TopBar({
         <AccountActions
           authenticated={authenticated}
           user={user}
+          hasUpdateAvailable={hasUpdateAvailable}
           onSettingsClick={onSettingsClick}
           onSignInClick={onSignInClick}
           onSignOutClick={onSignOutClick}

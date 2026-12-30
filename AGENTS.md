@@ -25,6 +25,11 @@ AI agents MUST run frequent project commands through the root `Makefile` (`make 
 - Release build (needs unsandboxed): `make build`
   - Exe: `src-tauri/target/release/warframe-market-helper.exe`
   - Installer: `src-tauri/target/release/bundle/nsis/Warframe Market Helper_0.1.0_x64-setup.exe`
+- Signed release build with updater `.sig` (needs unsandboxed + `TAURI_SIGNING_PRIVATE_KEY`): `make build-signed`
+- Versioning & release tagging (sandbox OK for `-DryRun`; local commit/tag only, never auto-pushes):
+  - Print version / branch / SHA: `make version`
+  - Bump SemVer, commit, and tag `vX.Y.Z` on `master`/`main`: `make tag-release VERSION=X.Y.Z` (`ARGS="-DryRun"`)
+  - Create annotated dev tag `v<version>-<short_sha>` on `dev`: `make tag-dev` (`ARGS="-DryRun"`)
 - Clean build outputs: `make clean-ui` (sandbox OK) / `make clean-rust` (opt-in, clears Rust cache)
 
 ## Workflow Conventions
@@ -36,9 +41,9 @@ AI agents MUST run frequent project commands through the root `Makefile` (`make 
 Keep Rust and TypeScript in sync when changing IPC, events, or models:
 - **IPC commands**: `src-tauri/src/commands.rs` + registered in `src-tauri/src/lib.rs` <-> `src/lib/ipc.ts`
 - **DTOs**: `src-tauri/src/wfm/models.rs` <-> `src/types/wfm.ts`
-- **Events (`WFM_EVENTS`)**: `wfm:ws-state`, `wfm:status-changed`, `wfm:auth-expired`, `wfm:app-log`, `wfm:discord-status`
+- **Events (`WFM_EVENTS`)**: `wfm:ws-state`, `wfm:status-changed`, `wfm:auth-expired`, `wfm:app-log`, `wfm:discord-status`, `wfm:riven-sniper-update`, `wfm:update-progress`
 - **Bulk orders (`perTrade`)**: WFM v2 sends `platinum` = unit price (`N`), `perTrade` = duplicates per trade (`M`), `quantity` = total items (multiples of `M`). Total trade price is `X = N * M`.
 
 ## Guardrails
-- Never log, export, hardcode, or commit JWTs, passwords, emails, proxy credentials, or Discord webhook URLs. `proxy_settings.json` and `discord_settings.json` stay separate from exported `ui_settings.json`.
+- Never log, export, hardcode, or commit JWTs, passwords, emails, proxy credentials, Discord webhook URLs, or Tauri signing private keys. `proxy_settings.json`, `discord_settings.json`, and `update_settings.json` stay separate from exported `ui_settings.json`.
 - Zero auto-botting / auto-undercutting: quick-fill actions only pre-fill inputs for manual Save.

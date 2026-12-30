@@ -251,4 +251,36 @@ describe("TopBar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
     expect(onSignInClick).toHaveBeenCalledTimes(1);
   });
+
+  it("renders subtle update indicator dot on Settings button only when hasUpdateAvailable is true", () => {
+    const onSettingsClick = vi.fn();
+    const { rerender } = render(
+      <TopBar {...makeProps({ onSettingsClick })} />,
+    );
+
+    expect(screen.queryByTestId("settings-update-dot")).toBeNull();
+
+    rerender(
+      <TopBar
+        {...makeProps({
+          hasUpdateAvailable: false,
+          onSettingsClick,
+        })}
+      />,
+    );
+    expect(screen.queryByTestId("settings-update-dot")).toBeNull();
+
+    rerender(
+      <TopBar
+        {...makeProps({
+          hasUpdateAvailable: true,
+          onSettingsClick,
+        })}
+      />,
+    );
+    expect(screen.getByTestId("settings-update-dot")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "UI Settings" }));
+    expect(onSettingsClick).toHaveBeenCalledTimes(1);
+  });
 });

@@ -6,6 +6,7 @@ pub mod riven;
 pub mod state;
 pub mod storage;
 pub mod tray;
+pub mod updater;
 pub mod wfm;
 
 use std::sync::atomic::Ordering;
@@ -19,6 +20,7 @@ use crate::logger::AppLogger;
 use crate::riven::riven_market::RivenMarketClient;
 use crate::riven::sniper::RivenSniperManager;
 use crate::state::AppState;
+use crate::updater::UpdaterManager;
 use crate::wfm::http::WfmHttpClient;
 use crate::wfm::ws::WsManager;
 
@@ -26,6 +28,7 @@ use crate::wfm::ws::WsManager;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -99,6 +102,8 @@ pub fn run() {
                 riven_snipers,
             );
             let favorites = storage::load_favorites(&data_dir).unwrap_or_default();
+            let update_settings = storage::load_update_settings(&data_dir).unwrap_or_default();
+            let updater = UpdaterManager::new(update_settings);
 
             app.manage(AppState::new(
                 http,
@@ -106,6 +111,7 @@ pub fn run() {
                 riven_sniper,
                 ws,
                 discord,
+                updater,
                 logger,
                 data_dir,
                 items_cache,
@@ -169,6 +175,10 @@ pub fn run() {
             commands::scan_riven_sniper_now,
             commands::clear_riven_sniper_hits,
             commands::open_external_url,
+            commands::get_update_settings,
+            commands::save_update_settings,
+            commands::check_for_update,
+            commands::install_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Warframe Market Helper");

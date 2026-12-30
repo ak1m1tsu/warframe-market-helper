@@ -22,7 +22,10 @@ import {
   type RivenSniperSnapshot,
   type SaveDiscordSettingsRequest,
   type Transaction,
+  type UpdateCheckResult,
   type UpdateOrderRequest,
+  type UpdateProgressEvent,
+  type UpdateSettings,
   type UserStatus,
   type WsConnectionState,
 } from "../types/wfm";
@@ -214,6 +217,32 @@ export function clearRivenSniperHits(): Promise<RivenSniperSnapshot> {
 
 export function openExternalUrl(url: string): Promise<void> {
   return invoke<void>("open_external_url", { url });
+}
+
+export function getUpdateSettings(): Promise<UpdateSettings> {
+  return invoke<UpdateSettings>("get_update_settings");
+}
+
+export function saveUpdateSettings(
+  settings: UpdateSettings,
+): Promise<UpdateSettings> {
+  return invoke<UpdateSettings>("save_update_settings", { settings });
+}
+
+export function checkForUpdate(): Promise<UpdateCheckResult> {
+  return invoke<UpdateCheckResult>("check_for_update");
+}
+
+export function installUpdate(): Promise<void> {
+  return invoke<void>("install_update");
+}
+
+export function onUpdateProgress(
+  handler: (progress: UpdateProgressEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<UpdateProgressEvent>(WFM_EVENTS.UPDATE_PROGRESS, (event) => {
+    handler(event.payload);
+  });
 }
 
 export function onRivenSniperUpdate(

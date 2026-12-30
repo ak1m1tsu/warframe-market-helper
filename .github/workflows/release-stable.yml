@@ -1,0 +1,230 @@
+name: Release (Stable)
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing stable tag to build/publish (e.g. v0.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-stable-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release-stable:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Validate tag, branch ancestry, and version consistency
+        id: validate
+        run: |
+          $ErrorActionPreference = "Stop"
+          $rawTag = "${{ inputs.tag }}"
+          if ([string]::IsNullOrWhiteSpace($rawTag)) {
+              $rawTag = "${{ github.ref_name }}"
+          }
+          $Tag = $rawTag.Trim()
+          if ($Tag -notmatch '^v(\d+\.\d+\.\d+)$') {
+              throw "Tag '$Tag' does not match required stable format vX.Y.Z."
+          }
+          $Version = $Matches[1]
+
+          & git fetch origin --prune
+          if ($LASTEXITCODE -ne 0) {
+              throw "git fetch origin failed."
+          }
+
+          $isAncestor = $false
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = "Continue"
+          foreach ($candidate in @("origin/main", "origin/master")) {
+              & git rev-parse --verify --quiet $candidate *> $null
+              if ($LASTEXITCODE -eq 0) {
+                  & git merge-base --is-ancestor HEAD $candidate *> $null
+                  if ($LASTEXITCODE -eq 0) {
+                      $isAncestor = $true
+                      Write-Host "Verified HEAD is an ancestor of $candidate."
+                      break
+                  }
+              }
+          }
+          $ErrorActionPreference = $prevEap
+
+          if (-not $isAncestor) {
+              throw "Commit for tag '$Tag' is not an ancestor of origin/main or origin/master."
+          }
+
+          $tauriVer = (Get-Content -Raw "src-tauri/tauri.conf.json" | ConvertFrom-Json).version
+          $pkgVer = (Get-Content -Raw "package.json" | ConvertFrom-Json).version
+          $cargoRaw = Get-Content -Raw "src-tauri/Cargo.toml"
+          if ($cargoRaw -notmatch '(?ms)\[package\]\r?\n(?:(?!\[)[^\r\n]*\r?\n)*?version\s*=\s*"([^"]+)"') {
+              throw "Could not parse [package] version from src-tauri/Cargo.toml."
+          }
+          $cargoVer = $Matches[1]
+
+          if ($tauriVer -ne $Version -or $pkgVer -ne $Version -or $cargoVer -ne $Version) {
+              throw "Version mismatch for '$Tag' (expected '$Version'): tauri.conf.json='$tauriVer', package.json='$pkgVer', Cargo.toml='$cargoVer'."
+          }
+
+          "tag=$Tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$Version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Validated tag $Tag (version $Version)."
+
+      - name: Fast-fail signing configuration check
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tauriConf = Get-Content -Raw "src-tauri/tauri.conf.json" | ConvertFrom-Json
+          $pubkey = $null
+          if ($null -ne $tauriConf.plugins -and $null -ne $tauriConf.plugins.updater) {
+              $pubkey = $tauriConf.plugins.updater.pubkey
+          }
+          if ([string]::IsNullOrWhiteSpace($pubkey)) {
+              throw "plugins.updater.pubkey in src-tauri/tauri.conf.json is missing or empty."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+              throw "TAURI_SIGNING_PRIVATE_KEY secret is missing or empty."
+          }
+          Write-Host "Updater public key and signing key presence verified."
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run frontend typecheck
+        run: npm run typecheck
+
+      - name: Run frontend unit tests
+        run: npm test -- --run
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build signed NSIS installer and updater signature
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri build -- --config src-tauri/tauri.release.conf.json
+
+      - name: Publish GitHub Release and latest.json manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Tag = "${{ steps.validate.outputs.tag }}"
+          $Version = "${{ steps.validate.outputs.version }}"
+
+          $nsisDir = "src-tauri/target/release/bundle/nsis"
+          $exes = @(Get-ChildItem -Path $nsisDir -Filter "*-setup.exe" -File)
+          if ($exes.Count -ne 1) {
+              throw "Expected exactly 1 '*-setup.exe' in '$nsisDir', found $($exes.Count)."
+          }
+          $Exe = $exes[0]
+          $sigPath = "$($Exe.FullName).sig"
+          if (-not (Test-Path $sigPath)) {
+              throw "Expected signature file '$sigPath' was not found."
+          }
+          $Sig = Get-Item -Path $sigPath
+
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = "Continue"
+          & gh release view "$Tag" *> $null
+          $releaseExists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = $prevEap
+
+          if (-not $releaseExists) {
+              & gh release create "$Tag" "$($Exe.FullName)" "$($Sig.FullName)" --title "$Tag" --generate-notes --latest
+              if ($LASTEXITCODE -ne 0) {
+                  throw "gh release create failed for '$Tag'."
+              }
+          } else {
+              & gh release upload "$Tag" "$($Exe.FullName)" "$($Sig.FullName)" --clobber
+              if ($LASTEXITCODE -ne 0) {
+                  throw "gh release upload failed for '$Tag'."
+              }
+          }
+
+          $releaseJson = & gh release view "$Tag" --json assets,body,publishedAt
+          if ($LASTEXITCODE -ne 0) {
+              throw "Failed to inspect GitHub Release '$Tag'."
+          }
+          $releaseData = $releaseJson | ConvertFrom-Json
+
+          $exeAssets = @($releaseData.assets | Where-Object { $_.name -like "*-setup.exe" })
+          if ($exeAssets.Count -ne 1) {
+              throw "Expected exactly 1 '*-setup.exe' asset on release '$Tag', found $($exeAssets.Count)."
+          }
+          $downloadUrl = [string]$exeAssets[0].url
+          $signature = (Get-Content -Raw -Path $Sig.FullName).Trim()
+          if ([string]::IsNullOrWhiteSpace($signature)) {
+              throw "Signature file '$($Sig.FullName)' is empty."
+          }
+
+          if ($releaseData.publishedAt -is [DateTime]) {
+              $pubDate = $releaseData.publishedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          } elseif ($releaseData.publishedAt -is [DateTimeOffset]) {
+              $pubDate = $releaseData.publishedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          } elseif (-not [string]::IsNullOrWhiteSpace([string]$releaseData.publishedAt)) {
+              $pubDate = ([DateTimeOffset]::Parse([string]$releaseData.publishedAt, [System.Globalization.CultureInfo]::InvariantCulture)).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          } else {
+              $pubDate = [DateTimeOffset]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
+          }
+          $notes = if ($null -ne $releaseData.body) { [string]$releaseData.body } else { "" }
+
+          $platformEntry = [ordered]@{
+              signature = $signature
+              url       = $downloadUrl
+          }
+          $manifest = [ordered]@{
+              version   = $Version
+              notes     = $notes
+              pub_date  = $pubDate
+              platforms = [ordered]@{
+                  "windows-x86_64"      = $platformEntry
+                  "windows-x86_64-nsis" = $platformEntry
+              }
+          }
+
+          $manifestPath = Join-Path $env:RUNNER_TEMP "latest.json"
+          [System.IO.File]::WriteAllText(
+              $manifestPath,
+              ($manifest | ConvertTo-Json -Depth 10),
+              [System.Text.UTF8Encoding]::new($false)
+          )
+
+          & gh release upload "$Tag" "$manifestPath" --clobber
+          if ($LASTEXITCODE -ne 0) {
+              throw "Failed to upload latest.json to release '$Tag'."
+          }
+          Write-Host "Published stable release $Tag with latest.json ($downloadUrl)."

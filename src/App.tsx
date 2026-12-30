@@ -13,7 +13,10 @@ import type {
   RivenSniperSnapshot,
   RivenWeapon,
   SaveDiscordSettingsRequest,
+  UpdateCheckResult,
   UpdateOrderRequest,
+  UpdateProgressEvent,
+  UpdateSettings,
   UserStatus,
   WsConnectionState,
 } from "./types/wfm";
@@ -67,6 +70,19 @@ export function App() {
     delivery: {},
   });
   const [appLogs, setAppLogs] = useState<AppLogEntry[]>([]);
+  const [updateSettings, setUpdateSettings] = useState<UpdateSettings>({
+    autoCheckEnabled: true,
+    includeDevBuilds: false,
+  });
+  const [lastUpdateCheck, setLastUpdateCheck] =
+    useState<UpdateCheckResult | null>(null);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const [updateProgress, setUpdateProgress] =
+    useState<UpdateProgressEvent | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const hasUpdateAvailable =
+    lastUpdateCheck?.status === "available" && Boolean(lastUpdateCheck.update);
   const settingsSaveTimerRef = useRef<number | null>(null);
   const settingsHydratedRef = useRef(false);
 
@@ -281,6 +297,7 @@ export function App() {
   // Bootstrap on mount & subscribe to backend events
   useEffect(() => {
     let active = true;
+    let startupUpdateTimer: number | null = null;
     const unlisteners: Array<() => void> = [];
 
     (async () => {
@@ -299,7 +316,7 @@ export function App() {
       }
 
       try {
-        const [u1, u2, u3, u4, u5, u6] = await Promise.all([
+        const [u1, u2, u3, u4, u5, u6, u7] = await Promise.all([
           ipc.onWsState((wsState: WsConnectionState) => {
             if (!active) return;
             setSession((prev) => ({ ...prev, wsState }));
@@ -339,8 +356,12 @@ export function App() {
             if (!active) return;
             setRivenSniperSnapshot(snapshot);
           }),
+          ipc.onUpdateProgress((progress: UpdateProgressEvent) => {
+            if (!active) return;
+            setUpdateProgress(progress);
+          }),
         ]);
-        unlisteners.push(u1, u2, u3, u4, u5, u6);
+        unlisteners.push(u1, u2, u3, u4, u5, u6, u7);
       } catch {
         // Ignore when running outside Tauri webview (e.g., plain browser preview)
       }
@@ -377,6 +398,34 @@ export function App() {
       }
 
       try {
+        const savedUpdates = await ipc.getUpdateSettings();
+        if (active) {
+          setUpdateSettings(savedUpdates);
+          if (savedUpdates.autoCheckEnabled) {
+            startupUpdateTimer = window.setTimeout(() => {
+              void (async () => {
+                try {
+                  const res = await ipc.checkForUpdate();
+                  if (!active) return;
+                  setLastUpdateCheck(res);
+                  if (res.status === "available" && res.update) {
+                    pushToast(
+                      `Update available: ${res.update.displayTag}${res.update.channel === "dev" ? " (Dev)" : ""} — open Settings → Updates to install.`,
+                      "info",
+                    );
+                  }
+                } catch {
+                  // Ignore errors during silent startup update check
+                }
+              })();
+            }, 3000);
+          }
+        }
+      } catch {
+        // Non-fatal outside Tauri runtime
+      }
+
+      try {
         const snipers = await ipc.getRivenSnipers();
         if (active) setRivenSniperSnapshot(snipers);
       } catch {
@@ -404,6 +453,9 @@ export function App() {
 
     return () => {
       active = false;
+      if (startupUpdateTimer !== null) {
+        window.clearTimeout(startupUpdateTimer);
+      }
       for (const unlisten of unlisteners) {
         unlisten();
       }
@@ -460,6 +512,58 @@ export function App() {
     const updated = await ipc.testDiscordWebhook();
     setDiscordConfig(updated);
     return updated;
+  }
+
+  async function handleSaveUpdateSettings(
+    next: UpdateSettings,
+  ): Promise<UpdateSettings> {
+    try {
+      const saved = await ipc.saveUpdateSettings(next);
+      setUpdateSettings(saved);
+      return saved;
+    } catch (err) {
+      pushToast(ipc.formatIpcError(err), "error");
+      throw err;
+    }
+  }
+
+  async function handleCheckForUpdate(): Promise<UpdateCheckResult> {
+    setUpdateChecking(true);
+    setUpdateError(null);
+    try {
+      const res = await ipc.checkForUpdate();
+      setLastUpdateCheck(res);
+      if (res.status === "available" && res.update) {
+        pushToast(
+          `Update available: ${res.update.displayTag}${res.update.channel === "dev" ? " (Dev)" : ""} — ready to install.`,
+          "info",
+        );
+      }
+      return res;
+    } catch (err) {
+      const msg = ipc.formatIpcError(err);
+      setUpdateError(msg);
+      pushToast(msg, "error");
+      throw err;
+    } finally {
+      setUpdateChecking(false);
+    }
+  }
+
+  async function handleInstallUpdate(): Promise<void> {
+    setUpdateInstalling(true);
+    setUpdateError(null);
+    setUpdateProgress(null);
+    try {
+      await ipc.installUpdate();
+    } catch (err) {
+      const msg = ipc.formatIpcError(err);
+      setUpdateError(msg);
+      pushToast(msg, "error");
+      throw err;
+    } finally {
+      setUpdateInstalling(false);
+    }
   }
 
   async function handleClearImageCache() {
@@ -722,6 +826,7 @@ export function App() {
         status={session.status}
         wsState={session.wsState}
         statusBusy={statusBusy}
+        hasUpdateAvailable={hasUpdateAvailable}
         onStatusChange={handleStatusChange}
         onSignInClick={() => {
           setAuthError(null);
@@ -729,7 +834,7 @@ export function App() {
         }}
         onSignOutClick={handleSignOut}
         onSettingsClick={() => {
-          setSettingsTab("appearance");
+          setSettingsTab(hasUpdateAvailable ? "updates" : "appearance");
           setSettingsOpen(true);
         }}
         onWsClick={() => {
@@ -881,6 +986,15 @@ export function App() {
         onClearLogs={handleClearLogs}
         onCopyLogs={handleCopyLogs}
         onNotify={pushToast}
+        updateSettings={updateSettings}
+        lastUpdateCheck={lastUpdateCheck}
+        updateChecking={updateChecking}
+        updateInstalling={updateInstalling}
+        updateProgress={updateProgress}
+        updateError={updateError}
+        onSaveUpdateSettings={handleSaveUpdateSettings}
+        onCheckForUpdate={handleCheckForUpdate}
+        onInstallUpdate={handleInstallUpdate}
       />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />

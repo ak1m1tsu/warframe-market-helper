@@ -23,6 +23,9 @@ import type {
   ProxyMode,
   ProxySettings,
   SaveDiscordSettingsRequest,
+  UpdateCheckResult,
+  UpdateProgressEvent,
+  UpdateSettings,
   UserStatus,
   WsConnectionState,
 } from "../types/wfm";
@@ -38,8 +41,20 @@ import {
   type UiSettings,
 } from "../lib/uiSettings";
 import { AboutSection } from "./settings/AboutSection";
+import { UpdatesSection } from "./settings/UpdatesSection";
 
-export type SettingsTab = "appearance" | "network" | "discord" | "debug" | "about";
+export type SettingsTab =
+  | "appearance"
+  | "network"
+  | "discord"
+  | "updates"
+  | "debug"
+  | "about";
+
+const DEFAULT_UPDATE_SETTINGS: UpdateSettings = {
+  autoCheckEnabled: true,
+  includeDevBuilds: false,
+};
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -67,6 +82,15 @@ interface SettingsDrawerProps {
   onClearLogs: () => Promise<void>;
   onCopyLogs: (text: string) => Promise<void>;
   onNotify: (text: string, tone?: "success" | "error" | "info") => void;
+  updateSettings?: UpdateSettings;
+  lastUpdateCheck?: UpdateCheckResult | null;
+  updateChecking?: boolean;
+  updateInstalling?: boolean;
+  updateProgress?: UpdateProgressEvent | null;
+  updateError?: string | null;
+  onSaveUpdateSettings?: (next: UpdateSettings) => Promise<UpdateSettings>;
+  onCheckForUpdate?: () => Promise<UpdateCheckResult>;
+  onInstallUpdate?: () => Promise<void>;
 }
 
 const COLOR_FIELDS: Array<{ key: keyof UiColors; label: string }> = [
@@ -147,6 +171,15 @@ export function SettingsDrawer({
   onClearLogs,
   onCopyLogs,
   onNotify,
+  updateSettings,
+  lastUpdateCheck,
+  updateChecking,
+  updateInstalling,
+  updateProgress,
+  updateError,
+  onSaveUpdateSettings,
+  onCheckForUpdate,
+  onInstallUpdate,
 }: SettingsDrawerProps) {
   const [imageStats, setImageStats] = useState<ImageCacheStats | null>(null);
   const [clearingImages, setClearingImages] = useState(false);
@@ -470,9 +503,11 @@ export function SettingsDrawer({
                     ? "Network & Proxy"
                     : activeTab === "discord"
                       ? "Discord Webhook"
-                      : activeTab === "about"
-                        ? "About"
-                        : "UI Settings"}
+                      : activeTab === "updates"
+                        ? "Updates"
+                        : activeTab === "about"
+                          ? "About"
+                          : "UI Settings"}
               </h2>
               <p className="text-xs text-muted">
                 {activeTab === "debug"
@@ -481,9 +516,11 @@ export function SettingsDrawer({
                     ? "Configure proxy for API requests, images, and WebSocket"
                     : activeTab === "discord"
                       ? "Send trade logs and connection alerts to a Discord channel"
-                      : activeTab === "about"
-                        ? "Application version, credits, and repository"
-                        : "Changes preview live and save automatically"}
+                      : activeTab === "updates"
+                        ? "Automatic update checks, release channels, and signed installer updates"
+                        : activeTab === "about"
+                          ? "Application version, credits, and repository"
+                          : "Changes preview live and save automatically"}
               </p>
             </div>
             <button
@@ -557,6 +594,29 @@ export function SettingsDrawer({
             <button
               type="button"
               role="tab"
+              aria-selected={activeTab === "updates"}
+              onClick={() => onTabChange("updates")}
+              style={{ borderRadius: "var(--ui-radius)" }}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                activeTab === "updates"
+                  ? "bg-elevated text-gold"
+                  : "text-muted hover:text-foreground"
+              }`}
+            >
+              <Download className="h-3.5 w-3.5" />
+              Updates
+              {lastUpdateCheck?.status === "available" &&
+                Boolean(lastUpdateCheck.update) && (
+                  <span
+                    data-testid="updates-tab-dot"
+                    className="h-2 w-2 rounded-full bg-cyan"
+                    title="Update available"
+                  />
+                )}
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={activeTab === "debug"}
               onClick={() => onTabChange("debug")}
               style={{ borderRadius: "var(--ui-radius)" }}
@@ -592,6 +652,27 @@ export function SettingsDrawer({
 
         {activeTab === "about" ? (
           <AboutSection onNotify={onNotify} />
+        ) : activeTab === "updates" ? (
+          <UpdatesSection
+            settings={updateSettings ?? DEFAULT_UPDATE_SETTINGS}
+            lastUpdateCheck={lastUpdateCheck ?? null}
+            updateChecking={updateChecking ?? false}
+            updateInstalling={updateInstalling ?? false}
+            updateProgress={updateProgress ?? null}
+            updateError={updateError ?? null}
+            onSaveSettings={onSaveUpdateSettings ?? (async (next) => next)}
+            onCheckForUpdate={
+              onCheckForUpdate ??
+              (async () => ({
+                status: "up_to_date",
+                currentVersion: "0.1.0",
+                currentDisplayTag: "v0.1.0",
+                currentChannel: "stable",
+                checkedAtMs: Date.now(),
+              }))
+            }
+            onInstallUpdate={onInstallUpdate ?? (async () => {})}
+          />
         ) : activeTab === "network" ? (
           <div className="flex-1 space-y-5 overflow-y-auto p-4 text-sm">
             <section className="space-y-3">

@@ -343,6 +343,45 @@ export interface RivenSniperSnapshot {
   recentHits: RivenSniperHit[];
 }
 
+export type UpdateChannel = "stable" | "dev";
+
+export interface UpdateSettings {
+  autoCheckEnabled: boolean;
+  includeDevBuilds: boolean;
+}
+
+export interface UpdateAvailableInfo {
+  version: string;
+  displayTag: string;
+  channel: UpdateChannel;
+  pubDate?: string;
+  notes?: string;
+}
+
+export type UpdateCheckStatus = "up_to_date" | "available";
+
+export interface UpdateCheckResult {
+  status: UpdateCheckStatus;
+  currentVersion: string;
+  currentDisplayTag: string;
+  currentChannel: UpdateChannel;
+  checkedAtMs: number;
+  update?: UpdateAvailableInfo;
+}
+
+export type UpdateProgressStage =
+  | "started"
+  | "downloading"
+  | "installing"
+  | "finished";
+
+export interface UpdateProgressEvent {
+  stage: UpdateProgressStage;
+  downloadedBytes: number;
+  totalBytes?: number;
+  percent?: number;
+}
+
 export const WFM_EVENTS = {
   WS_STATE: "wfm:ws-state",
   STATUS_CHANGED: "wfm:status-changed",
@@ -350,4 +389,5 @@ export const WFM_EVENTS = {
   APP_LOG: "wfm:app-log",
   DISCORD_STATUS: "wfm:discord-status",
   RIVEN_SNIPER_UPDATE: "wfm:riven-sniper-update",
+  UPDATE_PROGRESS: "wfm:update-progress",
 } as const;

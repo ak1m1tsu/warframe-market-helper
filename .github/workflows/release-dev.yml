@@ -1,0 +1,272 @@
+name: Release (Dev Channel)
+
+on:
+  push:
+    branches:
+      - dev
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-dev
+  cancel-in-progress: false
+
+jobs:
+  release-dev:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout dev branch
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+
+      - name: Resolve dev version metadata and check existing release
+        id: meta
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $BaseVersion = ((Get-Content -Raw "src-tauri/tauri.conf.json" | ConvertFrom-Json).version).Trim()
+          if ($BaseVersion -notmatch '^\d+\.\d+\.\d+$') {
+              throw "Base version '$BaseVersion' in src-tauri/tauri.conf.json is not valid X.Y.Z SemVer."
+          }
+
+          $ShortSha = (& git rev-parse --short=7 HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($ShortSha)) {
+              throw "Failed to resolve short git SHA."
+          }
+          $FullSha = (& git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($FullSha)) {
+              throw "Failed to resolve full git SHA."
+          }
+
+          $Tag = "v$BaseVersion-$ShortSha"
+          $InternalSemver = "$BaseVersion-dev.${{ github.run_number }}.g$ShortSha"
+
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = "Continue"
+          & gh release view "$Tag" *> $null
+          $alreadyPublished = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = $prevEap
+
+          if ($alreadyPublished) {
+              Write-Host "Release $Tag already published; skipping."
+              "skip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+              exit 0
+          }
+
+          "skip=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=$Tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "short_sha=$ShortSha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "full_sha=$FullSha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "internal_semver=$InternalSemver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Prepared dev build $Tag (internal version $InternalSemver)."
+
+      - name: Fast-fail signing configuration check
+        if: steps.meta.outputs.skip != 'true'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tauriConf = Get-Content -Raw "src-tauri/tauri.conf.json" | ConvertFrom-Json
+          $pubkey = $null
+          if ($null -ne $tauriConf.plugins -and $null -ne $tauriConf.plugins.updater) {
+              $pubkey = $tauriConf.plugins.updater.pubkey
+          }
+          if ([string]::IsNullOrWhiteSpace($pubkey)) {
+              throw "plugins.updater.pubkey in src-tauri/tauri.conf.json is missing or empty."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+              throw "TAURI_SIGNING_PRIVATE_KEY secret is missing or empty."
+          }
+          Write-Host "Updater public key and signing key presence verified."
+
+      - name: Setup Node.js
+        if: steps.meta.outputs.skip != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust toolchain
+        if: steps.meta.outputs.skip != 'true'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        if: steps.meta.outputs.skip != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        if: steps.meta.outputs.skip != 'true'
+        run: npm ci
+
+      - name: Run frontend typecheck
+        if: steps.meta.outputs.skip != 'true'
+        run: npm run typecheck
+
+      - name: Run frontend unit tests
+        if: steps.meta.outputs.skip != 'true'
+        run: npm test -- --run
+
+      - name: Run Rust unit tests
+        if: steps.meta.outputs.skip != 'true'
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build signed dev NSIS installer with temporary overlay config
+        if: steps.meta.outputs.skip != 'true'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $InternalSemver = "${{ steps.meta.outputs.internal_semver }}"
+          $OverlayPath = Join-Path $env:RUNNER_TEMP "tauri.dev-release.conf.json"
+          $overlay = [ordered]@{
+              version = $InternalSemver
+              bundle  = [ordered]@{
+                  createUpdaterArtifacts = $true
+              }
+          }
+          [System.IO.File]::WriteAllText(
+              $OverlayPath,
+              ($overlay | ConvertTo-Json -Depth 5),
+              [System.Text.UTF8Encoding]::new($false)
+          )
+
+          & npm run tauri build -- --config "$OverlayPath"
+          if ($LASTEXITCODE -ne 0) {
+              throw "Tauri dev-release build failed."
+          }
+
+      - name: Publish dev prerelease and update rolling dev-channel manifest
+        if: steps.meta.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Tag = "${{ steps.meta.outputs.tag }}"
+          $FullSha = "${{ steps.meta.outputs.full_sha }}"
+          $InternalSemver = "${{ steps.meta.outputs.internal_semver }}"
+
+          $nsisDir = "src-tauri/target/release/bundle/nsis"
+          $exes = @(Get-ChildItem -Path $nsisDir -Filter "*-setup.exe" -File)
+          if ($exes.Count -ne 1) {
+              throw "Expected exactly 1 '*-setup.exe' in '$nsisDir', found $($exes.Count)."
+          }
+          $Exe = $exes[0]
+          $sigPath = "$($Exe.FullName).sig"
+          if (-not (Test-Path $sigPath)) {
+              throw "Expected signature file '$sigPath' was not found."
+          }
+          $Sig = Get-Item -Path $sigPath
+
+          & git config user.name "github-actions[bot]"
+          & git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          $remoteTag = (& git ls-remote --tags origin "refs/tags/$Tag")
+          if ($LASTEXITCODE -ne 0) {
+              throw "Failed to check remote tags on origin."
+          }
+          if ([string]::IsNullOrWhiteSpace(($remoteTag -join "").Trim())) {
+              & git tag -f -a "$Tag" "$FullSha" -m "Dev build $Tag ($InternalSemver)"
+              if ($LASTEXITCODE -ne 0) {
+                  throw "Failed to create annotated git tag '$Tag'."
+              }
+              & git push origin "refs/tags/$Tag"
+              if ($LASTEXITCODE -ne 0) {
+                  throw "Failed to push git tag '$Tag' to origin."
+              }
+          } else {
+              Write-Host "Git tag '$Tag' already exists on origin."
+          }
+
+          & gh release create "$Tag" "$($Exe.FullName)" "$($Sig.FullName)" --prerelease --title "$Tag" --generate-notes --target "$FullSha"
+          if ($LASTEXITCODE -ne 0) {
+              throw "gh release create failed for '$Tag'."
+          }
+
+          $releaseJson = & gh release view "$Tag" --json assets,body,publishedAt
+          if ($LASTEXITCODE -ne 0) {
+              throw "Failed to inspect GitHub Release '$Tag'."
+          }
+          $releaseData = $releaseJson | ConvertFrom-Json
+
+          $exeAssets = @($releaseData.assets | Where-Object { $_.name -like "*-setup.exe" })
+          if ($exeAssets.Count -ne 1) {
+              throw "Expected exactly 1 '*-setup.exe' asset on release '$Tag', found $($exeAssets.Count)."
+          }
+          $downloadUrl = [string]$exeAssets[0].url
+          $signature = (Get-Content -Raw -Path $Sig.FullName).Trim()
+          if ([string]::IsNullOrWhiteSpace($signature)) {
+              throw "Signature file '$($Sig.FullName)' is empty."
+          }
+
+          if ($releaseData.publishedAt -is [DateTime]) {
+              $pubDate = $releaseData.publishedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          } elseif ($releaseData.publishedAt -is [DateTimeOffset]) {
+              $pubDate = $releaseData.publishedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          } elseif (-not [string]::IsNullOrWhiteSpace([string]$releaseData.publishedAt)) {
+              $pubDate = ([DateTimeOffset]::Parse([string]$releaseData.publishedAt, [System.Globalization.CultureInfo]::InvariantCulture)).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          } else {
+              $pubDate = [DateTimeOffset]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ")
+          }
+          $notes = if ($null -ne $releaseData.body) { [string]$releaseData.body } else { "" }
+
+          $platformEntry = [ordered]@{
+              signature = $signature
+              url       = $downloadUrl
+          }
+          $manifest = [ordered]@{
+              version   = $InternalSemver
+              notes     = $notes
+              pub_date  = $pubDate
+              platforms = [ordered]@{
+                  "windows-x86_64"      = $platformEntry
+                  "windows-x86_64-nsis" = $platformEntry
+              }
+          }
+
+          $manifestPath = Join-Path $env:RUNNER_TEMP "latest.json"
+          [System.IO.File]::WriteAllText(
+              $manifestPath,
+              ($manifest | ConvertTo-Json -Depth 10),
+              [System.Text.UTF8Encoding]::new($false)
+          )
+
+          & gh release upload "$Tag" "$manifestPath" --clobber
+          if ($LASTEXITCODE -ne 0) {
+              throw "Failed to upload latest.json to '$Tag'."
+          }
+
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = "Continue"
+          & gh release view "dev-channel" *> $null
+          $devChannelExists = ($LASTEXITCODE -eq 0)
+          $ErrorActionPreference = $prevEap
+
+          if (-not $devChannelExists) {
+              & gh release create "dev-channel" --prerelease --title "Dev Channel (Rolling)" --notes "Rolling dev manifest for automatic updates from the dev branch." --target "dev"
+              if ($LASTEXITCODE -ne 0) {
+                  throw "Failed to create rolling prerelease 'dev-channel'."
+              }
+          }
+
+          & gh release upload "dev-channel" "$manifestPath" --clobber
+          if ($LASTEXITCODE -ne 0) {
+              throw "Failed to upload latest.json to 'dev-channel'."
+          }
+
+          & gh release edit "dev-channel" --prerelease --notes "Rolling dev manifest currently pointing to $Tag ($InternalSemver)."
+          if ($LASTEXITCODE -ne 0) {
+              throw "Failed to update notes on 'dev-channel'."
+          }
+          Write-Host "Published dev prerelease $Tag and updated dev-channel ($InternalSemver)."

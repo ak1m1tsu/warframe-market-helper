@@ -22,7 +22,8 @@ use crate::wfm::http::{compute_market_check, normalize_asset_path, normalize_tok
 use crate::wfm::models::{
     AuthSessionInfo, CreateOrderRequest, DiscordConfigView, DiscordSettings, ImageCacheStats,
     ItemsCache, ItemsResponse, MarketCheckResult, Order, OrderWithUser, ProxyMode, ProxySettings,
-    SaveDiscordSettingsRequest, Transaction, UpdateOrderRequest, UserStatus,
+    SaveDiscordSettingsRequest, Transaction, UpdateCheckResult, UpdateOrderRequest,
+    UpdateSettings, UserStatus,
 };
 use crate::wfm::ws::validate_and_normalize_proxy_url;
 
@@ -974,6 +975,45 @@ pub async fn open_external_url(url: String) -> Result<(), AppError> {
         ));
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn get_update_settings(state: State<'_, AppState>) -> Result<UpdateSettings, AppError> {
+    Ok(state.updater.get_settings().await)
+}
+
+#[tauri::command]
+pub async fn save_update_settings(
+    state: State<'_, AppState>,
+    settings: UpdateSettings,
+) -> Result<UpdateSettings, AppError> {
+    storage::save_update_settings(&state.data_dir, &settings)?;
+    let updated = state.updater.set_settings(settings).await;
+    state.logger.info(
+        "updater",
+        format!(
+            "Update settings saved (auto_check={}, include_dev={})",
+            updated.auto_check_enabled, updated.include_dev_builds
+        ),
+    );
+    Ok(updated)
+}
+
+#[tauri::command]
+pub async fn check_for_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<UpdateCheckResult, AppError> {
+    let proxy = state.proxy_settings.read().await.clone();
+    state
+        .updater
+        .check_for_update(&app, &proxy, &state.logger)
+        .await
+}
+
+#[tauri::command]
+pub async fn install_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), AppError> {
+    state.updater.install_update(&app, &state).await
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 import { getVersion } from "@tauri-apps/api/app";
+import type { UpdateChannel } from "../types/wfm";
 
 export interface CreditLink {
   label: string;
@@ -50,4 +51,28 @@ export async function resolveAppVersion(): Promise<string> {
   } catch {
     return APP_INFO.fallbackVersion;
   }
+}
+
+export function formatVersionDisplay(version: string): {
+  displayTag: string;
+  channel: UpdateChannel;
+} {
+  const stripped = version.trim().replace(/^[vV]/, "");
+  const semverMatch = /^(\d+\.\d+\.\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(stripped);
+  if (semverMatch) {
+    const base = semverMatch[1];
+    const pre = semverMatch[2];
+    if (!pre) {
+      return { displayTag: `v${base}`, channel: "stable" };
+    }
+    const devMatch = /^dev\.\d+\.g([0-9a-fA-F]+)$/.exec(pre);
+    if (devMatch) {
+      return { displayTag: `v${base}-${devMatch[1]}`, channel: "dev" };
+    }
+    return { displayTag: `v${base}-${pre}`, channel: "dev" };
+  }
+  return {
+    displayTag: `v${stripped}`,
+    channel: stripped.includes("-") ? "dev" : "stable",
+  };
 }
