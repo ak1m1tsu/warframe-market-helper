@@ -8,19 +8,29 @@ Windows Tauri v2 desktop app against the Warframe.market API (`api.warframe.mark
 Do not scan or read unless explicitly asked:
 `node_modules/`, `dist/`, `src-tauri/target/`, `src-tauri/gen/`, `package-lock.json`, `src-tauri/Cargo.lock`, `src-tauri/icons/`.
 
-## Commands (Windows PowerShell)
-- Frontend typecheck (sandbox OK): `npm run typecheck`
-- Frontend tests (sandbox OK, Vitest): `npm test -- --run`
-- Rust unit tests (needs unsandboxed MSVC `link.exe`): `cargo test --manifest-path src-tauri/Cargo.toml`
-  - Live API test `live_wfm_v2_smoke` is `#[ignore]`.
-- Release build (needs unsandboxed): `npm run tauri build`
+## Commands (Make-First Rule — Required)
+AI agents MUST run frequent project commands through the root `Makefile` (`make <target>`) instead of invoking raw `npm` or `cargo` commands directly. Run `make help` to list available targets. Only use raw `npm`/`cargo` when a one-off flag cannot be expressed via `make <target> ARGS="..."`.
+
+- List targets (sandbox OK): `make help`
+- Install frontend deps (unsandboxed): `make install`
+- Dev app / Vite UI only: `make dev` / `make dev-ui`
+- Frontend typecheck (sandbox OK): `make typecheck`
+- Frontend tests (sandbox OK, Vitest): `make test-ui` (narrow: `make test-ui ARGS="src/lib/filters.test.ts"`)
+- Rust unit tests (needs unsandboxed MSVC `link.exe`): `make test-rust` (narrow: `make test-rust ARGS="storage::tests"`)
+  - Live API test `live_wfm_v2_smoke` is `#[ignore]`: `make test-live`
+- All unit tests (unsandboxed): `make test`
+- Rust compile check / clippy: `make check-rust` / `make clippy` (clippy needs unsandboxed)
+- Full local check (unsandboxed): `make check` (`typecheck` + `test-ui` + `test-rust`)
+- Frontend bundle (sandbox OK): `make build-ui`
+- Release build (needs unsandboxed): `make build`
   - Exe: `src-tauri/target/release/warframe-market-helper.exe`
   - Installer: `src-tauri/target/release/bundle/nsis/Warframe Market Helper_0.1.0_x64-setup.exe`
+- Clean build outputs: `make clean-ui` (sandbox OK) / `make clean-rust` (opt-in, clears Rust cache)
 
 ## Workflow Conventions
-- After code changes, run the narrowest relevant tests and `npm run tauri build`. Docs-only edits do not need a rebuild.
+- After code changes, run the narrowest relevant `make` tests (`make typecheck`, `make test-ui`, `make test-rust`) and `make build`. Docs-only edits do not need a rebuild.
 - Commit changes locally on `master` after each implemented plan. Never push unless asked.
-- If `tauri build` fails with `os error 5: Access is denied` on `warframe-market-helper.exe`, the user's tray app is running. Do **not** kill it — ask the user to exit it and retry.
+- If `make build` fails with `os error 5: Access is denied` on `warframe-market-helper.exe`, the user's tray app is running. Do **not** kill it — ask the user to exit it and retry.
 
 ## Cross-Cutting Contracts
 Keep Rust and TypeScript in sync when changing IPC, events, or models:

@@ -19,4 +19,4 @@
 - Keep `#[serde(skip_serializing_if = "Option::is_none")]` on all optional fields in `models.rs`; omitting it leaks `null` into TS and WFM API payloads.
 - In `ws.rs`, pass `ProxySettings` by value into `connect_ws_stream` (avoid borrowing `current_proxy` across `tokio::select!`). Never abort an in-flight handshake when `SetStatus` arrives — apply status after auth completes.
 - Never log raw proxy URLs, userinfo, or JWTs; log only `mode` + redacted `host:port`.
-- `cargo test` requires unsandboxed execution on Windows for MSVC `link.exe`.
+- Run backend checks via the root `Makefile` (`make test-rust`, `make clippy`, `make build`); all three require unsandboxed execution on Windows for MSVC `link.exe`.
