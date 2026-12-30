@@ -34,7 +34,7 @@ AI agents MUST run frequent project commands through the root `Makefile` (`make 
 
 ## Workflow Conventions
 - After code changes, run the narrowest relevant `make` tests (`make typecheck`, `make test-ui`, `make test-rust`) and `make build`. Docs-only edits do not need a rebuild.
-- Commit changes locally on `master` after each implemented plan. Never push unless asked.
+- Follow the branching and release workflow in [.agents/rules/git-workflow.md](.agents/rules/git-workflow.md) (feature branch from `dev` -> merge & push `dev` for dev release; merge `dev` into `main` only when asked).
 - If `make build` fails with `os error 5: Access is denied` on `warframe-market-helper.exe`, the user's tray app is running. Do **not** kill it — ask the user to exit it and retry.
 
 ## Cross-Cutting Contracts
