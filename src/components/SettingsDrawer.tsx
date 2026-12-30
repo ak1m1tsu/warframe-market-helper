@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   Globe,
+  Info,
   RefreshCw,
   RotateCcw,
   Send,
@@ -36,8 +37,9 @@ import {
   type UiFontPreset,
   type UiSettings,
 } from "../lib/uiSettings";
+import { AboutSection } from "./settings/AboutSection";
 
-export type SettingsTab = "appearance" | "network" | "discord" | "debug";
+export type SettingsTab = "appearance" | "network" | "discord" | "debug" | "about";
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -468,7 +470,9 @@ export function SettingsDrawer({
                     ? "Network & Proxy"
                     : activeTab === "discord"
                       ? "Discord Webhook"
-                      : "UI Settings"}
+                      : activeTab === "about"
+                        ? "About"
+                        : "UI Settings"}
               </h2>
               <p className="text-xs text-muted">
                 {activeTab === "debug"
@@ -477,7 +481,9 @@ export function SettingsDrawer({
                     ? "Configure proxy for API requests, images, and WebSocket"
                     : activeTab === "discord"
                       ? "Send trade logs and connection alerts to a Discord channel"
-                      : "Changes preview live and save automatically"}
+                      : activeTab === "about"
+                        ? "Application version, credits, and repository"
+                        : "Changes preview live and save automatically"}
               </p>
             </div>
             <button
@@ -490,14 +496,14 @@ export function SettingsDrawer({
             </button>
           </div>
 
-          <div className="flex gap-1 pb-2" role="tablist" aria-label="Settings sections">
+          <div className="flex flex-wrap gap-1 pb-2" role="tablist" aria-label="Settings sections">
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === "appearance"}
               onClick={() => onTabChange("appearance")}
               style={{ borderRadius: "var(--ui-radius)" }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors ${
                 activeTab === "appearance"
                   ? "bg-elevated text-gold"
                   : "text-muted hover:text-foreground"
@@ -512,7 +518,7 @@ export function SettingsDrawer({
               aria-selected={activeTab === "network"}
               onClick={() => onTabChange("network")}
               style={{ borderRadius: "var(--ui-radius)" }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors ${
                 activeTab === "network"
                   ? "bg-elevated text-gold"
                   : "text-muted hover:text-foreground"
@@ -527,7 +533,7 @@ export function SettingsDrawer({
               aria-selected={activeTab === "discord"}
               onClick={() => onTabChange("discord")}
               style={{ borderRadius: "var(--ui-radius)" }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors ${
                 activeTab === "discord"
                   ? "bg-elevated text-gold"
                   : "text-muted hover:text-foreground"
@@ -554,7 +560,7 @@ export function SettingsDrawer({
               aria-selected={activeTab === "debug"}
               onClick={() => onTabChange("debug")}
               style={{ borderRadius: "var(--ui-radius)" }}
-              className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors ${
                 activeTab === "debug"
                   ? "bg-elevated text-gold"
                   : "text-muted hover:text-foreground"
@@ -566,10 +572,27 @@ export function SettingsDrawer({
                 <span className="h-2 w-2 rounded-full bg-red-500" title="WebSocket error" />
               )}
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "about"}
+              onClick={() => onTabChange("about")}
+              style={{ borderRadius: "var(--ui-radius)" }}
+              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                activeTab === "about"
+                  ? "bg-elevated text-gold"
+                  : "text-muted hover:text-foreground"
+              }`}
+            >
+              <Info className="h-3.5 w-3.5" />
+              About
+            </button>
           </div>
         </div>
 
-        {activeTab === "network" ? (
+        {activeTab === "about" ? (
+          <AboutSection onNotify={onNotify} />
+        ) : activeTab === "network" ? (
           <div className="flex-1 space-y-5 overflow-y-auto p-4 text-sm">
             <section className="space-y-3">
               <h3 className="text-xs font-semibold tracking-wider text-muted uppercase">

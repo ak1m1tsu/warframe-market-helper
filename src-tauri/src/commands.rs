@@ -948,9 +948,9 @@ fn validate_external_url(raw: &str) -> Result<reqwest::Url, AppError> {
         .host_str()
         .map(|h| h.to_ascii_lowercase())
         .unwrap_or_default();
-    if host != "warframe.market" && host != "riven.market" {
+    if host != "warframe.market" && host != "riven.market" && host != "github.com" {
         return Err(AppError::Validation(
-            "Only warframe.market and riven.market URLs are allowed".to_string(),
+            "Only warframe.market, riven.market, and github.com URLs are allowed".to_string(),
         ));
     }
     Ok(parsed)
@@ -974,4 +974,45 @@ pub async fn open_external_url(url: String) -> Result<(), AppError> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_external_url_allows_known_https_hosts() {
+        let valid_urls = [
+            "https://warframe.market/items/blind_rage",
+            "https://riven.market/list/PC/Torid",
+            "https://github.com/ak1m1tsu/warframe-market-helper",
+            "HTTPS://GITHUB.COM/ak1m1tsu/warframe-market-helper",
+        ];
+
+        for url in valid_urls {
+            let parsed = validate_external_url(url);
+            assert!(parsed.is_ok(), "Expected URL to be allowed: {url}");
+        }
+    }
+
+    #[test]
+    fn validate_external_url_rejects_disallowed_and_malformed_urls() {
+        let invalid_urls = [
+            "",
+            "   ",
+            "http://github.com/ak1m1tsu/warframe-market-helper",
+            "https://user:pass@github.com/ak1m1tsu/warframe-market-helper",
+            "https://github.com/ak1m1tsu/\"bad",
+            "https://example.com",
+            "https://github.com.evil.com/ak1m1tsu/warframe-market-helper",
+        ];
+
+        for url in invalid_urls {
+            let result = validate_external_url(url);
+            assert!(
+                matches!(result, Err(AppError::Validation(_))),
+                "Expected validation error for URL: {url}"
+            );
+        }
+    }
 }
