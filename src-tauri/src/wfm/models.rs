@@ -8,6 +8,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_per_trade() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiEnvelope<T> {
     #[serde(rename = "apiVersion", default)]
@@ -180,8 +184,8 @@ pub struct CreateOrderRequest {
     pub platinum: u32,
     pub quantity: u32,
     pub visible: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub per_trade: Option<u32>,
+    #[serde(default = "default_per_trade")]
+    pub per_trade: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rank: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -205,22 +209,20 @@ impl CreateOrderRequest {
         if self.quantity < 1 {
             return Err("Quantity must be at least 1".to_string());
         }
-        if let Some(per_trade) = self.per_trade {
-            if per_trade < 1 {
-                return Err("Per Trade must be at least 1".to_string());
-            }
-            if self.quantity < per_trade {
-                return Err(format!(
-                    "Quantity ({}) must be at least Per Trade ({per_trade})",
-                    self.quantity
-                ));
-            }
-            if per_trade > 1 && self.quantity % per_trade != 0 {
-                return Err(format!(
-                    "Quantity ({}) must be a multiple of Per Trade ({per_trade})",
-                    self.quantity
-                ));
-            }
+        if self.per_trade < 1 {
+            return Err("Per Trade must be at least 1".to_string());
+        }
+        if self.quantity < self.per_trade {
+            return Err(format!(
+                "Quantity ({}) must be at least Per Trade ({})",
+                self.quantity, self.per_trade
+            ));
+        }
+        if self.per_trade > 1 && self.quantity % self.per_trade != 0 {
+            return Err(format!(
+                "Quantity ({}) must be a multiple of Per Trade ({})",
+                self.quantity, self.per_trade
+            ));
         }
         Ok(())
     }
@@ -541,7 +543,7 @@ mod tests {
             platinum: 10,
             quantity: 12,
             visible: true,
-            per_trade: None,
+            per_trade: 1,
             rank: None,
             charges: None,
             subtype: None,
@@ -551,13 +553,20 @@ mod tests {
     }
 
     #[test]
-    fn create_order_request_serializes_per_trade_optionally() {
+    fn create_order_request_always_serializes_per_trade_and_defaults_to_one() {
         let single_json = serde_json::to_value(base_create_req()).unwrap();
-        let single_obj = single_json.as_object().unwrap();
-        assert!(!single_obj.contains_key("perTrade"));
+        assert_eq!(single_json.get("perTrade").and_then(|v| v.as_u64()), Some(1));
+
+        let omitted: CreateOrderRequest = serde_json::from_str(
+            r#"{"itemId":"item-123","type":"sell","platinum":10,"quantity":1,"visible":true}"#,
+        )
+        .unwrap();
+        assert_eq!(omitted.per_trade, 1);
+        let reserialized = serde_json::to_value(omitted).unwrap();
+        assert_eq!(reserialized.get("perTrade").and_then(|v| v.as_u64()), Some(1));
 
         let mut bulk = base_create_req();
-        bulk.per_trade = Some(6);
+        bulk.per_trade = 6;
         let bulk_json = serde_json::to_value(bulk).unwrap();
         assert_eq!(bulk_json.get("perTrade").and_then(|v| v.as_u64()), Some(6));
     }
@@ -568,18 +577,18 @@ mod tests {
         assert!(base_create_req().validate().is_ok());
         let mut single_buy = base_create_req();
         single_buy.order_type = OrderType::Buy;
-        single_buy.per_trade = Some(1);
+        single_buy.per_trade = 1;
         assert!(single_buy.validate().is_ok());
 
         // Valid bulk sell/buy
         let mut bulk_sell = base_create_req();
-        bulk_sell.per_trade = Some(6);
+        bulk_sell.per_trade = 6;
         bulk_sell.quantity = 18;
         assert!(bulk_sell.validate().is_ok());
 
         let mut bulk_buy = base_create_req();
         bulk_buy.order_type = OrderType::Buy;
-        bulk_buy.per_trade = Some(3);
+        bulk_buy.per_trade = 3;
         bulk_buy.quantity = 9;
         assert!(bulk_buy.validate().is_ok());
 
@@ -600,18 +609,18 @@ mod tests {
 
         // Invalid per_trade == 0
         let mut bad_per_zero = base_create_req();
-        bad_per_zero.per_trade = Some(0);
+        bad_per_zero.per_trade = 0;
         assert!(bad_per_zero.validate().is_err());
 
         // Invalid quantity < per_trade
         let mut bad_less = base_create_req();
-        bad_less.per_trade = Some(6);
+        bad_less.per_trade = 6;
         bad_less.quantity = 4;
         assert!(bad_less.validate().is_err());
 
         // Invalid non-multiple quantity
         let mut bad_multiple = base_create_req();
-        bad_multiple.per_trade = Some(6);
+        bad_multiple.per_trade = 6;
         bad_multiple.quantity = 10;
         assert!(bad_multiple.validate().is_err());
     }

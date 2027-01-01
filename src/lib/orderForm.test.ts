@@ -170,7 +170,7 @@ describe("orderForm helpers", () => {
 });
 
 describe("validateAndBuildCreateOrderRequest", () => {
-  it("omits perTrade for single sell and buy orders", () => {
+  it("sets perTrade to 1 for single sell and buy orders", () => {
     const sell = validateAndBuildCreateOrderRequest(baseValues({ mode: "sell" }));
     expect(sell).toEqual({
       ok: true,
@@ -179,12 +179,31 @@ describe("validateAndBuildCreateOrderRequest", () => {
         type: "sell",
         platinum: 10,
         quantity: 1,
+        perTrade: 1,
         visible: true,
       },
     });
-    if (sell.ok) {
-      expect("perTrade" in sell.request).toBe(false);
-    }
+
+    const nonBulkSell = validateAndBuildCreateOrderRequest(
+      baseValues({
+        selectedItem: makeItem({ id: "item-nonbulk", bulkTradable: false }),
+        mode: "sell",
+        platinum: "25",
+        quantity: "1",
+        perTrade: "4",
+      }),
+    );
+    expect(nonBulkSell).toEqual({
+      ok: true,
+      request: {
+        itemId: "item-nonbulk",
+        type: "sell",
+        platinum: 25,
+        quantity: 1,
+        perTrade: 1,
+        visible: true,
+      },
+    });
 
     const buy = validateAndBuildCreateOrderRequest(
       baseValues({ mode: "buy", platinum: "7", quantity: "3", perTrade: "3" }),
@@ -196,12 +215,10 @@ describe("validateAndBuildCreateOrderRequest", () => {
         type: "buy",
         platinum: 7,
         quantity: 3,
+        perTrade: 1,
         visible: true,
       },
     });
-    if (buy.ok) {
-      expect("perTrade" in buy.request).toBe(false);
-    }
   });
 
   it("includes perTrade for bulk sell and buy even when item is not flagged bulkTradable", () => {

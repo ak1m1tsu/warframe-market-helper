@@ -181,7 +181,7 @@ describe("OrderFormModal", () => {
     });
   });
 
-  it("omits perTrade when switching back to single Sell mode", async () => {
+  it("sends perTrade: 1 when switching back to single Sell mode", async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     render(
       <OrderFormModal
@@ -211,9 +211,9 @@ describe("OrderFormModal", () => {
       type: "sell",
       platinum: 10,
       quantity: 2,
+      perTrade: 1,
       visible: true,
     });
-    expect("perTrade" in payload).toBe(false);
   });
 
   it("pre-fills item, mode, and rank from initialDraft and still allows changing item", () => {

@@ -219,12 +219,9 @@ export function validateAndBuildCreateOrderRequest(
     type,
     platinum: platNum,
     quantity: qtyNum,
+    perTrade: isBulk && perTradeNum !== undefined ? perTradeNum : 1,
     visible,
   };
-
-  if (isBulk && perTradeNum !== undefined) {
-    req.perTrade = perTradeNum;
-  }
 
   if (hasItemRank(selectedItem) && typeof selectedItem.maxRank === "number") {
     const rankNum = parseWholeNumber(values.rank);

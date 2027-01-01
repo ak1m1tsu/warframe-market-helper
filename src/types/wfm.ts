@@ -89,7 +89,7 @@ export interface CreateOrderRequest {
   platinum: number;
   quantity: number;
   visible: boolean;
-  perTrade?: number;
+  perTrade: number;
   rank?: number;
   charges?: number;
   subtype?: string;
