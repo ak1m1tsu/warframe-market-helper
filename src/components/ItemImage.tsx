@@ -26,7 +26,7 @@ export function ItemImage({
   lazy = true,
   className = "",
 }: ItemImageProps) {
-  const { thumb, icon } = getItemAssetPaths(item);
+  const { subIcon, thumb, icon } = getItemAssetPaths(item);
   const containerRef = useRef<HTMLDivElement>(null);
   const [inView, setInView] = useState(!lazy);
   const [src, setSrc] = useState<string | null>(null);
@@ -59,13 +59,13 @@ export function ItemImage({
     setSrc(null);
     setFailed(false);
 
-    if (!inView || (!thumb && !icon)) {
+    if (!inView || (!subIcon && !thumb && !icon)) {
       return () => {
         active = false;
       };
     }
 
-    loadItemImageUrl(thumb, icon).then((url) => {
+    loadItemImageUrl(thumb, icon, subIcon).then((url) => {
       if (!active) return;
       if (url) {
         setSrc(url);
@@ -77,7 +77,7 @@ export function ItemImage({
     return () => {
       active = false;
     };
-  }, [inView, thumb, icon]);
+  }, [inView, subIcon, thumb, icon]);
 
   const dim = SIZE_EXPR[size];
 
@@ -99,7 +99,7 @@ export function ItemImage({
         />
       ) : (
         <span className="text-xs font-medium text-muted">
-          {failed || (!thumb && !icon) ? "—" : ""}
+          {failed || (!subIcon && !thumb && !icon) ? "—" : ""}
         </span>
       )}
     </div>

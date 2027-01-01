@@ -118,10 +118,12 @@ export function checkMarketForOrder(
 export function getCachedImage(
   thumbPath?: string | null,
   iconPath?: string | null,
+  subIconPath?: string | null,
 ): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>("get_cached_image", {
     thumbPath: thumbPath ?? null,
     iconPath: iconPath ?? null,
+    subIconPath: subIconPath ?? null,
   });
 }
 

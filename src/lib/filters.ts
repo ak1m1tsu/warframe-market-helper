@@ -10,6 +10,7 @@ export interface OrderFilterOptions {
   bulkFilter?: BulkFilter;
   orderType: OrderType;
   rank?: number;
+  charges?: number;
   subtype?: string;
   amberStars?: number;
   cyanStars?: number;
@@ -25,6 +26,10 @@ const STATUS_WEIGHT: Record<UserStatus, number> = {
 
 export function hasItemRank(item?: ItemShort | null): boolean {
   return typeof item?.maxRank === "number" && item.maxRank > 0;
+}
+
+export function hasItemCharges(item?: ItemShort | null): boolean {
+  return typeof item?.maxCharges === "number" && item.maxCharges > 0;
 }
 
 export function hasItemSubtypes(item?: ItemShort | null): boolean {
@@ -62,11 +67,14 @@ export function getOrderTradeTotal(
 }
 
 export function formatOrderAttrTags(
-  order: Pick<Order, "rank" | "subtype" | "amberStars" | "cyanStars">,
+  order: Pick<Order, "rank" | "charges" | "subtype" | "amberStars" | "cyanStars">,
 ): string[] {
   const tags: string[] = [];
   if (typeof order.rank === "number" && Number.isFinite(order.rank)) {
     tags.push(`R${order.rank}`);
+  }
+  if (typeof order.charges === "number" && Number.isFinite(order.charges)) {
+    tags.push(`Charges ${order.charges}`);
   }
   if (typeof order.subtype === "string" && order.subtype.trim().length > 0) {
     tags.push(order.subtype.trim());
@@ -86,17 +94,22 @@ export function getItemName(item: ItemShort): string {
 }
 
 export function getItemAssetPaths(item?: ItemShort | null): {
+  subIcon: string | undefined;
   thumb: string | null;
   icon: string | null;
 } {
   return {
+    subIcon: item?.i18n?.en?.subIcon?.trim() || undefined,
     thumb: item?.i18n?.en?.thumb ?? null,
     icon: item?.i18n?.en?.icon ?? null,
   };
 }
 
 export function getItemThumbUrl(item?: ItemShort | null): string | null {
-  const thumb = item?.i18n?.en?.thumb ?? item?.i18n?.en?.icon;
+  const thumb =
+    item?.i18n?.en?.subIcon?.trim() ||
+    item?.i18n?.en?.thumb ||
+    item?.i18n?.en?.icon;
   if (!thumb) return null;
   if (thumb.startsWith("http://") || thumb.startsWith("https://")) {
     return thumb;
@@ -216,6 +229,7 @@ export function filterAndSortOrders(
     if (bulkFilter === "bulk" && !isBulkOrder(order)) return false;
 
     if (opts.rank !== undefined && order.rank !== opts.rank) return false;
+    if (opts.charges !== undefined && order.charges !== opts.charges) return false;
     if (opts.subtype !== undefined && opts.subtype !== "" && order.subtype !== opts.subtype) {
       return false;
     }

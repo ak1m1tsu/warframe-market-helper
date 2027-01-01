@@ -1,11 +1,17 @@
 import type { CreateOrderRequest, ItemShort, OrderType } from "../types/wfm";
 import {
   hasItemAmberStars,
+  hasItemBulk,
+  hasItemCharges,
   hasItemCyanStars,
   hasItemRank,
   hasItemSubtypes,
   type BulkFilter,
 } from "./filters";
+
+export const ORDER_MAX_PLATINUM = 900_000;
+export const ORDER_MAX_QUANTITY = 9_999;
+export const ORDER_MAX_PER_TRADE = 6;
 
 export type OrderFormMode = "sell" | "buy" | "bulk_sell" | "bulk_buy";
 
@@ -16,6 +22,7 @@ export interface OrderFormInitialDraft {
   quantity?: string;
   perTrade?: string;
   rank?: string;
+  charges?: string;
   subtype?: string;
   amberStars?: string;
   cyanStars?: string;
@@ -29,6 +36,7 @@ export interface OrderFormStateDefaults {
   perTrade: string;
   visible: boolean;
   rank: string;
+  charges: string;
   subtype: string;
   amberStars: string;
   cyanStars: string;
@@ -42,6 +50,7 @@ export interface OrderFormValues {
   perTrade: string;
   visible: boolean;
   rank: string;
+  charges: string;
   subtype: string;
   amberStars: string;
   cyanStars: string;
@@ -97,12 +106,18 @@ export function buildInitialOrderFormState(
   draft?: OrderFormInitialDraft | null,
 ): OrderFormStateDefaults {
   const selectedItem = draft?.item ?? null;
-  const mode = draft?.mode ?? "sell";
+  let mode: OrderFormMode = draft?.mode ?? "sell";
+  if (selectedItem && !hasItemBulk(selectedItem) && isBulkOrderMode(mode)) {
+    mode = getOrderTypeFromMode(mode);
+  }
   const isBulk = isBulkOrderMode(mode);
   const platinum = draft?.platinum ?? "10";
   const perTrade = draft?.perTrade ?? "2";
   const parsedPer = parseWholeNumber(perTrade);
-  const validPer = parsedPer !== null && parsedPer >= 2 ? parsedPer : 2;
+  const validPer =
+    parsedPer !== null && parsedPer >= 2 && parsedPer <= ORDER_MAX_PER_TRADE
+      ? parsedPer
+      : 2;
   const quantity = draft?.quantity ?? (isBulk ? String(validPer) : "1");
 
   return {
@@ -113,6 +128,7 @@ export function buildInitialOrderFormState(
     perTrade,
     visible: true,
     rank: draft?.rank ?? "0",
+    charges: draft?.charges ?? "0",
     subtype: draft?.subtype ?? selectedItem?.subtypes?.[0] ?? "",
     amberStars: draft?.amberStars ?? "0",
     cyanStars: draft?.cyanStars ?? "0",
@@ -178,6 +194,12 @@ export function validateAndBuildCreateOrderRequest(
       error: "Platinum must be a whole number of at least 1.",
     };
   }
+  if (platNum > ORDER_MAX_PLATINUM) {
+    return {
+      ok: false,
+      error: `Platinum must be at most ${ORDER_MAX_PLATINUM}.`,
+    };
+  }
 
   const qtyNum = parseWholeNumber(quantity);
   if (qtyNum === null || qtyNum < 1) {
@@ -186,17 +208,36 @@ export function validateAndBuildCreateOrderRequest(
       error: "Quantity must be a whole number of at least 1.",
     };
   }
+  if (qtyNum > ORDER_MAX_QUANTITY) {
+    return {
+      ok: false,
+      error: `Quantity must be at most ${ORDER_MAX_QUANTITY}.`,
+    };
+  }
 
+  const supportsBulk = hasItemBulk(selectedItem);
   const isBulk = isBulkOrderMode(mode);
   const type = getOrderTypeFromMode(mode);
   let perTradeNum: number | undefined;
 
   if (isBulk) {
+    if (!supportsBulk) {
+      return {
+        ok: false,
+        error: "This item does not support bulk trading.",
+      };
+    }
     const parsedPerTrade = parseWholeNumber(perTrade);
     if (parsedPerTrade === null || parsedPerTrade < 2) {
       return {
         ok: false,
         error: "Per Trade must be a whole number of at least 2 for bulk orders.",
+      };
+    }
+    if (parsedPerTrade > ORDER_MAX_PER_TRADE) {
+      return {
+        ok: false,
+        error: `Per Trade must be at most ${ORDER_MAX_PER_TRADE}.`,
       };
     }
     if (qtyNum < parsedPerTrade) {
@@ -219,9 +260,12 @@ export function validateAndBuildCreateOrderRequest(
     type,
     platinum: platNum,
     quantity: qtyNum,
-    perTrade: isBulk && perTradeNum !== undefined ? perTradeNum : 1,
     visible,
   };
+
+  if (supportsBulk) {
+    req.perTrade = isBulk && perTradeNum !== undefined ? perTradeNum : 1;
+  }
 
   if (hasItemRank(selectedItem) && typeof selectedItem.maxRank === "number") {
     const rankNum = parseWholeNumber(values.rank);
@@ -234,11 +278,26 @@ export function validateAndBuildCreateOrderRequest(
     req.rank = rankNum;
   }
 
-  if (hasItemSubtypes(selectedItem)) {
-    const trimmedSubtype = values.subtype.trim();
-    if (trimmedSubtype.length > 0) {
-      req.subtype = trimmedSubtype;
+  if (hasItemCharges(selectedItem) && typeof selectedItem.maxCharges === "number") {
+    const chargesNum = parseWholeNumber(values.charges);
+    if (chargesNum === null || chargesNum < 0 || chargesNum > selectedItem.maxCharges) {
+      return {
+        ok: false,
+        error: `Charges must be a whole number between 0 and ${selectedItem.maxCharges}.`,
+      };
     }
+    req.charges = chargesNum;
+  }
+
+  if (hasItemSubtypes(selectedItem) && selectedItem.subtypes) {
+    const trimmedSubtype = values.subtype.trim();
+    if (!trimmedSubtype || !selectedItem.subtypes.includes(trimmedSubtype)) {
+      return {
+        ok: false,
+        error: `Subtype must be one of: ${selectedItem.subtypes.join(", ")}.`,
+      };
+    }
+    req.subtype = trimmedSubtype;
   }
 
   if (

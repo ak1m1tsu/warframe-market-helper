@@ -24,6 +24,7 @@ import {
   getOrderTradeTotal,
   hasItemAmberStars,
   hasItemBulk,
+  hasItemCharges,
   hasItemCyanStars,
   hasItemRank,
   hasItemSubtypes,
@@ -41,6 +42,7 @@ export interface CompareTarget {
   platinum: number | null;
   perTrade?: number;
   rank?: number;
+  charges?: number;
   subtype?: string;
   amberStars?: number;
   cyanStars?: number;
@@ -115,6 +117,9 @@ export function MarketComparePanel({
   const [rankFilter, setRankFilter] = useState<string>(() =>
     formatNumericTarget(target.rank),
   );
+  const [chargesFilter, setChargesFilter] = useState<string>(() =>
+    formatNumericTarget(target.charges),
+  );
   const [subtypeFilter, setSubtypeFilter] = useState<string>(() =>
     formatSubtypeTarget(target.subtype),
   );
@@ -141,6 +146,7 @@ export function MarketComparePanel({
     setStatusFilter("ingame");
     setBulkFilter("all");
     setRankFilter(formatNumericTarget(target.rank));
+    setChargesFilter(formatNumericTarget(target.charges));
     setSubtypeFilter(formatSubtypeTarget(target.subtype));
     setAmberFilter(formatNumericTarget(target.amberStars));
     setCyanFilter(formatNumericTarget(target.cyanStars));
@@ -158,6 +164,10 @@ export function MarketComparePanel({
   useEffect(() => {
     setRankFilter(formatNumericTarget(target.rank));
   }, [target.rank]);
+
+  useEffect(() => {
+    setChargesFilter(formatNumericTarget(target.charges));
+  }, [target.charges]);
 
   useEffect(() => {
     setSubtypeFilter(formatSubtypeTarget(target.subtype));
@@ -179,6 +189,7 @@ export function MarketComparePanel({
   }, [fetchedAt]);
 
   const showRank = hasItemRank(item);
+  const showCharges = hasItemCharges(item);
   const showSubtypes = hasItemSubtypes(item);
   const showAmber = hasItemAmberStars(item);
   const showCyan = hasItemCyanStars(item);
@@ -190,6 +201,7 @@ export function MarketComparePanel({
       statusFilter,
       bulkFilter: showBulk ? bulkFilter : "all",
       rank: showRank && rankFilter !== "" ? Number(rankFilter) : undefined,
+      charges: showCharges && chargesFilter !== "" ? Number(chargesFilter) : undefined,
       subtype: showSubtypes && subtypeFilter !== "" ? subtypeFilter : undefined,
       amberStars: showAmber && amberFilter !== "" ? Number(amberFilter) : undefined,
       cyanStars: showCyan && cyanFilter !== "" ? Number(cyanFilter) : undefined,
@@ -203,10 +215,12 @@ export function MarketComparePanel({
     bulkFilter,
     showBulk,
     rankFilter,
+    chargesFilter,
     subtypeFilter,
     amberFilter,
     cyanFilter,
     showRank,
+    showCharges,
     showSubtypes,
     showAmber,
     showCyan,
@@ -499,6 +513,23 @@ export function MarketComparePanel({
                 {Array.from({ length: item.maxRank + 1 }).map((_, r) => (
                   <option key={r} value={String(r)}>
                     R{r}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {showCharges && item?.maxCharges != null && (
+              <select
+                value={chargesFilter}
+                onChange={(e) => setChargesFilter(e.target.value)}
+                aria-label="Filter by charges"
+                style={{ borderRadius: "var(--ui-radius)" }}
+                className="border border-border bg-surface px-1.5 py-1 text-foreground outline-none focus:border-cyan"
+              >
+                <option value="">Charges: Any</option>
+                {Array.from({ length: item.maxCharges + 1 }).map((_, c) => (
+                  <option key={c} value={String(c)}>
+                    Charges {c}
                   </option>
                 ))}
               </select>

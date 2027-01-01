@@ -88,6 +88,9 @@ pub fn clear_discord_webhook_url() -> Result<(), AppError> {
 }
 
 pub fn is_cache_fresh(cache: &ItemsCache, now_unix: i64) -> bool {
+    if cache.schema_version != crate::wfm::models::ITEMS_CACHE_SCHEMA_VERSION {
+        return false;
+    }
     let age = now_unix.saturating_sub(cache.fetched_at_unix);
     age >= 0 && age < ITEMS_CACHE_TTL_SECS
 }
@@ -461,12 +464,14 @@ mod tests {
         assert!(load_items_cache(dir.path()).unwrap().is_none());
 
         let cache = ItemsCache {
+            schema_version: crate::wfm::models::ITEMS_CACHE_SCHEMA_VERSION,
             fetched_at_unix: 1_700_000_000,
             items: vec![ItemShort {
                 id: "item-1".to_string(),
                 slug: "ash_prime_set".to_string(),
                 tags: vec!["warframe".to_string()],
                 max_rank: None,
+                max_charges: Some(3),
                 subtypes: None,
                 max_amber_stars: None,
                 max_cyan_stars: None,
@@ -477,6 +482,7 @@ mod tests {
                         name: "Ash Prime Set".to_string(),
                         icon: None,
                         thumb: None,
+                        sub_icon: Some("sub_icons/blueprint_128x128.png".to_string()),
                     }),
                 },
             }],
@@ -484,14 +490,45 @@ mod tests {
 
         save_items_cache(dir.path(), &cache).unwrap();
         let loaded = load_items_cache(dir.path()).unwrap().unwrap();
+        assert_eq!(loaded.schema_version, crate::wfm::models::ITEMS_CACHE_SCHEMA_VERSION);
         assert_eq!(loaded.fetched_at_unix, cache.fetched_at_unix);
         assert_eq!(loaded.items.len(), 1);
         assert_eq!(loaded.items[0].slug, "ash_prime_set");
+        assert_eq!(loaded.items[0].max_charges, Some(3));
+        assert_eq!(
+            loaded.items[0]
+                .i18n
+                .en
+                .as_ref()
+                .and_then(|e| e.sub_icon.as_deref()),
+            Some("sub_icons/blueprint_128x128.png")
+        );
 
         assert!(is_cache_fresh(&loaded, 1_700_000_000 + 60));
         assert!(is_cache_fresh(&loaded, 1_700_000_000 + ITEMS_CACHE_TTL_SECS - 1));
         assert!(!is_cache_fresh(&loaded, 1_700_000_000 + ITEMS_CACHE_TTL_SECS));
         assert!(!is_cache_fresh(&loaded, 1_699_999_999));
+    }
+
+    #[test]
+    fn items_cache_invalidates_legacy_schema_version() {
+        let dir = TempDir::new("items_cache_legacy");
+        let now = 1_700_000_000_i64;
+        let legacy_json = format!(
+            r#"{{"fetchedAtUnix":{now},"items":[{{"id":"item-1","slug":"tipedo_prime_blueprint","tags":[],"i18n":{{"en":{{"name":"Tipedo Prime Blueprint"}}}}}}]}}"#
+        );
+        fs::write(dir.path().join("items_cache.json"), legacy_json).unwrap();
+
+        let loaded = load_items_cache(dir.path()).unwrap().unwrap();
+        assert_eq!(loaded.schema_version, 0);
+        assert!(!is_cache_fresh(&loaded, now + 60));
+
+        let current = ItemsCache {
+            schema_version: crate::wfm::models::ITEMS_CACHE_SCHEMA_VERSION,
+            fetched_at_unix: now,
+            items: loaded.items,
+        };
+        assert!(is_cache_fresh(&current, now + 60));
     }
 
     #[test]

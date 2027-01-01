@@ -2,11 +2,14 @@ import type { OrderWithUser } from "../types/wfm";
 import { getOrderPerTrade, isBulkOrder } from "./filters";
 
 export function formatOrderAttrs(
-  order: Pick<OrderWithUser, "rank" | "subtype" | "amberStars" | "cyanStars">,
+  order: Pick<OrderWithUser, "rank" | "charges" | "subtype" | "amberStars" | "cyanStars">,
 ): string {
   const parts: string[] = [];
   if (typeof order.rank === "number" && Number.isFinite(order.rank)) {
     parts.push(` (rank ${order.rank})`);
+  }
+  if (typeof order.charges === "number" && Number.isFinite(order.charges)) {
+    parts.push(` (charges ${order.charges})`);
   }
   if (typeof order.subtype === "string" && order.subtype.trim().length > 0) {
     parts.push(` (${order.subtype.trim()})`);

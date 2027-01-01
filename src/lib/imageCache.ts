@@ -59,14 +59,16 @@ function directUrl(path: string): string {
 export function loadItemImageUrl(
   thumb?: string | null,
   icon?: string | null,
+  subIcon?: string | null,
 ): Promise<string | null> {
+  const cleanSubIcon = subIcon?.trim() || null;
   const cleanThumb = thumb?.trim() || null;
   const cleanIcon = icon?.trim() || null;
-  if (!cleanThumb && !cleanIcon) {
+  if (!cleanSubIcon && !cleanThumb && !cleanIcon) {
     return Promise.resolve(null);
   }
 
-  const key = `${cleanThumb ?? ""}|${cleanIcon ?? ""}`;
+  const key = `${cleanSubIcon ?? ""}|${cleanThumb ?? ""}|${cleanIcon ?? ""}`;
   const cached = memoryUrls.get(key);
   if (cached) {
     return Promise.resolve(cached);
@@ -78,14 +80,14 @@ export function loadItemImageUrl(
   }
 
   if (!isTauriRuntime()) {
-    const url = directUrl((cleanThumb ?? cleanIcon) as string);
+    const url = directUrl((cleanSubIcon ?? cleanThumb ?? cleanIcon) as string);
     memoryUrls.set(key, url);
     return Promise.resolve(url);
   }
 
   const promise = (async () => {
     try {
-      const buffer = await ipc.getCachedImage(cleanThumb, cleanIcon);
+      const buffer = await ipc.getCachedImage(cleanThumb, cleanIcon, cleanSubIcon);
       const bytes = new Uint8Array(buffer);
       if (bytes.length === 0) return null;
       const blob = new Blob([bytes], { type: detectImageMime(bytes) });

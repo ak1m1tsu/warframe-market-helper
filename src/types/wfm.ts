@@ -13,6 +13,7 @@ export interface ItemI18nEntry {
   name: string;
   icon?: string;
   thumb?: string;
+  subIcon?: string;
 }
 
 export interface ItemI18n {
@@ -24,6 +25,7 @@ export interface ItemShort {
   slug: string;
   tags: string[];
   maxRank?: number;
+  maxCharges?: number;
   subtypes?: string[];
   maxAmberStars?: number;
   maxCyanStars?: number;
@@ -89,7 +91,7 @@ export interface CreateOrderRequest {
   platinum: number;
   quantity: number;
   visible: boolean;
-  perTrade: number;
+  perTrade?: number;
   rank?: number;
   charges?: number;
   subtype?: string;

@@ -263,6 +263,7 @@ pub async fn get_items(
         .logger
         .info("catalog", format!("Fetched {} items from API", items.len()));
     let cache = ItemsCache {
+        schema_version: crate::wfm::models::ITEMS_CACHE_SCHEMA_VERSION,
         fetched_at_unix: now,
         items: items.clone(),
     };
@@ -346,8 +347,25 @@ pub async fn create_order(
     req: CreateOrderRequest,
 ) -> Result<Order, AppError> {
     let token = require_token(&state).await?;
-    req.validate().map_err(AppError::Validation)?;
-    let res = map_auth_error(&app, &state, state.http.create_order(&token, &req).await).await;
+    let cached_item = state
+        .items_cache
+        .read()
+        .await
+        .as_ref()
+        .and_then(|cache| cache.items.iter().find(|item| item.id == req.item_id).cloned());
+    let prepared = match cached_item {
+        Some(item) => req.prepare_for_item(&item).map_err(AppError::Validation)?,
+        None => {
+            req.validate().map_err(AppError::Validation)?;
+            req
+        }
+    };
+    let res = map_auth_error(
+        &app,
+        &state,
+        state.http.create_order(&token, &prepared).await,
+    )
+    .await;
     match &res {
         Ok(order) => {
             state.my_orders.write().await.insert(0, order.clone());
@@ -377,10 +395,35 @@ pub async fn update_order(
     req: UpdateOrderRequest,
 ) -> Result<Order, AppError> {
     let token = require_token(&state).await?;
+    let existing_order = state
+        .my_orders
+        .read()
+        .await
+        .iter()
+        .find(|o| o.id == id)
+        .cloned();
+    let cached_item = match &existing_order {
+        Some(existing) => state
+            .items_cache
+            .read()
+            .await
+            .as_ref()
+            .and_then(|cache| cache.items.iter().find(|item| item.id == existing.item_id).cloned()),
+        None => None,
+    };
+    let prepared = match cached_item {
+        Some(item) => req
+            .prepare_for_item(&item, existing_order.as_ref())
+            .map_err(AppError::Validation)?,
+        None => {
+            req.validate().map_err(AppError::Validation)?;
+            req
+        }
+    };
     let res = map_auth_error(
         &app,
         &state,
-        state.http.update_order(&token, &id, &req).await,
+        state.http.update_order(&token, &id, &prepared).await,
     )
     .await;
     match &res {
@@ -454,7 +497,7 @@ pub async fn close_order(
                         let name = en
                             .map(|e| e.name.clone())
                             .unwrap_or_else(|| item.slug.clone());
-                        let thumb = en.and_then(|e| e.thumb.clone().or_else(|| e.icon.clone()));
+                        let thumb = item.preferred_asset_path().map(|s| s.to_string());
                         (name, item.slug.clone(), thumb)
                     })
                 });
@@ -564,9 +607,10 @@ pub async fn get_cached_image(
     state: State<'_, AppState>,
     thumb_path: Option<String>,
     icon_path: Option<String>,
+    sub_icon_path: Option<String>,
 ) -> Result<tauri::ipc::Response, AppError> {
     let mut candidates = Vec::new();
-    for raw in [thumb_path, icon_path].into_iter().flatten() {
+    for raw in [sub_icon_path, thumb_path, icon_path].into_iter().flatten() {
         if let Some(norm) = normalize_asset_path(&raw) {
             if !candidates.contains(&norm) {
                 candidates.push(norm);

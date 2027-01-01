@@ -3,8 +3,11 @@ import type { ItemShort, OrderWithUser, UserStatus } from "../types/wfm";
 import {
   filterAndSortOrders,
   formatOrderAttrTags,
+  getItemAssetPaths,
+  getItemThumbUrl,
   getOrderTradeTotal,
   hasItemBulk,
+  hasItemCharges,
   hasItemRank,
   isBulkOrder,
   searchItems,
@@ -230,5 +233,72 @@ describe("attribute guards and cached search", () => {
     expect(
       filterAndSortOrders(mixed, { orderType: "sell", bulkFilter: "bulk" }).map((o) => o.id),
     ).toEqual(["bulk"]);
+  });
+
+  it("prefers subIcon for part asset paths and thumbnails, falling back to thumb/icon for sets", () => {
+    const bp: ItemShort = {
+      id: "bp-1",
+      slug: "tipedo_prime_blueprint",
+      tags: ["prime", "blueprint"],
+      i18n: {
+        en: {
+          name: "Tipedo Prime Blueprint",
+          icon: "items/images/en/tipedo_prime_set.png",
+          thumb: "items/images/en/thumbs/tipedo_prime_set.png",
+          subIcon: "sub_icons/blueprint_128x128.png",
+        },
+      },
+    };
+    const set: ItemShort = {
+      id: "set-1",
+      slug: "tipedo_prime_set",
+      tags: ["prime", "set"],
+      i18n: {
+        en: {
+          name: "Tipedo Prime Set",
+          icon: "items/images/en/tipedo_prime_set.png",
+          thumb: "items/images/en/thumbs/tipedo_prime_set.png",
+        },
+      },
+    };
+
+    expect(getItemAssetPaths(bp)).toEqual({
+      subIcon: "sub_icons/blueprint_128x128.png",
+      thumb: "items/images/en/thumbs/tipedo_prime_set.png",
+      icon: "items/images/en/tipedo_prime_set.png",
+    });
+    expect(getItemAssetPaths(set)).toEqual({
+      subIcon: undefined,
+      thumb: "items/images/en/thumbs/tipedo_prime_set.png",
+      icon: "items/images/en/tipedo_prime_set.png",
+    });
+
+    expect(getItemThumbUrl(bp)).toBe(
+      "https://warframe.market/static/assets/sub_icons/blueprint_128x128.png",
+    );
+    expect(getItemThumbUrl(set)).toBe(
+      "https://warframe.market/static/assets/items/images/en/thumbs/tipedo_prime_set.png",
+    );
+  });
+
+  it("supports charges guards, tags, and filtering including charges: 0", () => {
+    expect(hasItemCharges(undefined)).toBe(false);
+    expect(hasItemCharges({ ...makeItem("a", "A"), maxCharges: 0 })).toBe(false);
+    expect(hasItemCharges({ ...makeItem("b", "B"), maxCharges: 3 })).toBe(true);
+
+    expect(formatOrderAttrTags({ charges: 0 })).toEqual(["Charges 0"]);
+    expect(formatOrderAttrTags({ charges: 3 })).toEqual(["Charges 3"]);
+
+    const chargedOrders: OrderWithUser[] = [
+      makeOrder("c0", { charges: 0 }),
+      makeOrder("c3", { charges: 3 }),
+      makeOrder("cn", {}),
+    ];
+    expect(
+      filterAndSortOrders(chargedOrders, { orderType: "sell", charges: 0 }).map((o) => o.id),
+    ).toEqual(["c0"]);
+    expect(
+      filterAndSortOrders(chargedOrders, { orderType: "sell", charges: 3 }).map((o) => o.id),
+    ).toEqual(["c3"]);
   });
 });

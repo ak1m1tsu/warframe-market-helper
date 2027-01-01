@@ -885,6 +885,7 @@ pub fn compute_market_check(
                 && o.order.id != my_order.id
                 && my_user_id.map_or(true, |uid| o.user.id != uid)
                 && o.order.rank == my_order.rank
+                && o.order.charges == my_order.charges
                 && o.order.subtype == my_order.subtype
                 && o.order.amber_stars == my_order.amber_stars
                 && o.order.cyan_stars == my_order.cyan_stars
@@ -1109,6 +1110,47 @@ mod tests {
         assert_eq!(parsed.data.id, "me-1");
         assert_eq!(parsed.data.ingame_name, "Ordis");
         assert_eq!(parsed.data.status, UserStatus::Online);
+    }
+
+    #[test]
+    fn deserialize_v2_items_with_sub_icon_and_max_charges() {
+        let json = r#"{
+            "apiVersion": "0.18.0",
+            "data": [
+                {
+                    "id": "tipedo-bp-1",
+                    "slug": "tipedo_prime_blueprint",
+                    "tags": ["prime", "weapon", "blueprint"],
+                    "i18n": {
+                        "en": {
+                            "name": "Tipedo Prime Blueprint",
+                            "icon": "items/images/en/tipedo_prime_set.png",
+                            "thumb": "items/images/en/thumbs/tipedo_prime_set.png",
+                            "subIcon": "sub_icons/blueprint_128x128.png"
+                        }
+                    }
+                },
+                {
+                    "id": "charged-1",
+                    "slug": "requiem_mod_example",
+                    "tags": ["mod"],
+                    "maxCharges": 3,
+                    "i18n": {
+                        "en": {
+                            "name": "Requiem Mod Example"
+                        }
+                    }
+                }
+            ],
+            "error": null
+        }"#;
+        let parsed: ApiEnvelope<Vec<ItemShort>> = serde_json::from_str(json).unwrap();
+        assert_eq!(parsed.data.len(), 2);
+        assert_eq!(
+            parsed.data[0].i18n.en.as_ref().and_then(|e| e.sub_icon.as_deref()),
+            Some("sub_icons/blueprint_128x128.png")
+        );
+        assert_eq!(parsed.data[1].max_charges, Some(3));
     }
 
     #[test]

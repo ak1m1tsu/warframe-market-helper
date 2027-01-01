@@ -48,6 +48,7 @@ export function MarketCheckDrawer({
           platinum: order.platinum,
           perTrade: order.perTrade,
           rank: order.rank,
+          charges: order.charges,
           subtype: order.subtype,
           amberStars: order.amberStars,
           cyanStars: order.cyanStars,

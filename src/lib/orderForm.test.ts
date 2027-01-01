@@ -31,6 +31,7 @@ function baseValues(overrides: Partial<OrderFormValues> = {}): OrderFormValues {
     perTrade: "2",
     visible: true,
     rank: "0",
+    charges: "0",
     subtype: "",
     amberStars: "0",
     cyanStars: "0",
@@ -119,6 +120,7 @@ describe("orderForm helpers", () => {
       perTrade: "2",
       visible: true,
       rank: "0",
+      charges: "0",
       subtype: "",
       amberStars: "0",
       cyanStars: "0",
@@ -130,6 +132,7 @@ describe("orderForm helpers", () => {
       maxRank: 5,
       maxAmberStars: 2,
       maxCyanStars: 2,
+      bulkTradable: true,
     });
     expect(buildInitialOrderFormState({ item: relic })).toEqual({
       selectedItem: relic,
@@ -139,6 +142,7 @@ describe("orderForm helpers", () => {
       perTrade: "2",
       visible: true,
       rank: "0",
+      charges: "0",
       subtype: "intact",
       amberStars: "0",
       cyanStars: "0",
@@ -162,15 +166,29 @@ describe("orderForm helpers", () => {
       perTrade: "4",
       visible: true,
       rank: "3",
+      charges: "0",
       subtype: "radiant",
       amberStars: "1",
       cyanStars: "2",
     });
+
+    const nonBulkPart = makeItem({
+      id: "tipedo-bp-1",
+      slug: "tipedo_prime_blueprint",
+      bulkTradable: false,
+      i18n: { en: { name: "Tipedo Prime Blueprint" } },
+    });
+    expect(
+      buildInitialOrderFormState({
+        item: nonBulkPart,
+        mode: "bulk_buy",
+      }).mode,
+    ).toBe("buy");
   });
 });
 
 describe("validateAndBuildCreateOrderRequest", () => {
-  it("sets perTrade to 1 for single sell and buy orders", () => {
+  it("omits perTrade for non-bulk items and sets perTrade: 1 for bulk-tradable single orders", () => {
     const sell = validateAndBuildCreateOrderRequest(baseValues({ mode: "sell" }));
     expect(sell).toEqual({
       ok: true,
@@ -186,24 +204,24 @@ describe("validateAndBuildCreateOrderRequest", () => {
 
     const nonBulkSell = validateAndBuildCreateOrderRequest(
       baseValues({
-        selectedItem: makeItem({ id: "item-nonbulk", bulkTradable: false }),
+        selectedItem: makeItem({ id: "tipedo-bp", slug: "tipedo_prime_blueprint", bulkTradable: false }),
         mode: "sell",
         platinum: "25",
         quantity: "1",
         perTrade: "4",
       }),
     );
-    expect(nonBulkSell).toEqual({
-      ok: true,
-      request: {
-        itemId: "item-nonbulk",
+    expect(nonBulkSell.ok).toBe(true);
+    if (nonBulkSell.ok) {
+      expect(nonBulkSell.request).toEqual({
+        itemId: "tipedo-bp",
         type: "sell",
         platinum: 25,
         quantity: 1,
-        perTrade: 1,
         visible: true,
-      },
-    });
+      });
+      expect("perTrade" in nonBulkSell.request).toBe(false);
+    }
 
     const buy = validateAndBuildCreateOrderRequest(
       baseValues({ mode: "buy", platinum: "7", quantity: "3", perTrade: "3" }),
@@ -221,9 +239,9 @@ describe("validateAndBuildCreateOrderRequest", () => {
     });
   });
 
-  it("includes perTrade for bulk sell and buy even when item is not flagged bulkTradable", () => {
+  it("allows bulk sell/buy only for bulkTradable items and enforces perTrade <= 6", () => {
     const nonBulkItem = makeItem({ id: "item-nonbulk", bulkTradable: false });
-    const bulkSell = validateAndBuildCreateOrderRequest(
+    const rejectedNonBulk = validateAndBuildCreateOrderRequest(
       baseValues({
         selectedItem: nonBulkItem,
         mode: "bulk_sell",
@@ -232,20 +250,10 @@ describe("validateAndBuildCreateOrderRequest", () => {
         quantity: "12",
       }),
     );
-    expect(bulkSell).toEqual({
-      ok: true,
-      request: {
-        itemId: "item-nonbulk",
-        type: "sell",
-        platinum: 5,
-        quantity: 12,
-        perTrade: 6,
-        visible: true,
-      },
-    });
+    expect(rejectedNonBulk.ok).toBe(false);
 
     const undefinedBulkItem = makeItem({ id: "item-undef", bulkTradable: undefined });
-    const bulkBuy = validateAndBuildCreateOrderRequest(
+    const rejectedUndef = validateAndBuildCreateOrderRequest(
       baseValues({
         selectedItem: undefinedBulkItem,
         mode: "bulk_buy",
@@ -255,17 +263,127 @@ describe("validateAndBuildCreateOrderRequest", () => {
         visible: false,
       }),
     );
-    expect(bulkBuy).toEqual({
+    expect(rejectedUndef.ok).toBe(false);
+
+    const bulkItem = makeItem({ id: "item-bulk", bulkTradable: true });
+    const bulkSell = validateAndBuildCreateOrderRequest(
+      baseValues({
+        selectedItem: bulkItem,
+        mode: "bulk_sell",
+        platinum: "5",
+        perTrade: "6",
+        quantity: "12",
+      }),
+    );
+    expect(bulkSell).toEqual({
       ok: true,
       request: {
-        itemId: "item-undef",
-        type: "buy",
-        platinum: 3,
-        quantity: 8,
-        perTrade: 4,
-        visible: false,
+        itemId: "item-bulk",
+        type: "sell",
+        platinum: 5,
+        quantity: 12,
+        perTrade: 6,
+        visible: true,
       },
     });
+
+    const tooManyPerTrade = validateAndBuildCreateOrderRequest(
+      baseValues({
+        selectedItem: bulkItem,
+        mode: "bulk_sell",
+        platinum: "5",
+        perTrade: "7",
+        quantity: "14",
+      }),
+    );
+    expect(tooManyPerTrade.ok).toBe(false);
+  });
+
+  it("validates scenario attributes (mod rank, relic subtype, ayatan stars, charges) and bounds", () => {
+    const modItem = makeItem({ id: "mod-1", maxRank: 10 });
+    const modRes = validateAndBuildCreateOrderRequest(
+      baseValues({ selectedItem: modItem, mode: "sell", rank: "0" }),
+    );
+    expect(modRes.ok).toBe(true);
+    if (modRes.ok) {
+      expect(modRes.request.rank).toBe(0);
+      expect("perTrade" in modRes.request).toBe(false);
+    }
+    expect(
+      validateAndBuildCreateOrderRequest(
+        baseValues({ selectedItem: modItem, mode: "sell", rank: "11" }),
+      ).ok,
+    ).toBe(false);
+
+    const relicItem = makeItem({
+      id: "relic-1",
+      bulkTradable: true,
+      subtypes: ["intact", "exceptional", "flawless", "radiant"],
+    });
+    expect(
+      validateAndBuildCreateOrderRequest(
+        baseValues({ selectedItem: relicItem, mode: "sell", subtype: "" }),
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateAndBuildCreateOrderRequest(
+        baseValues({ selectedItem: relicItem, mode: "sell", subtype: "invalid" }),
+      ).ok,
+    ).toBe(false);
+    const relicOk = validateAndBuildCreateOrderRequest(
+      baseValues({
+        selectedItem: relicItem,
+        mode: "bulk_sell",
+        subtype: "radiant",
+        perTrade: "6",
+        quantity: "12",
+      }),
+    );
+    expect(relicOk.ok).toBe(true);
+    if (relicOk.ok) {
+      expect(relicOk.request.subtype).toBe("radiant");
+      expect(relicOk.request.perTrade).toBe(6);
+    }
+
+    const chargedItem = makeItem({ id: "charged-1", maxCharges: 3 });
+    const chargedOk = validateAndBuildCreateOrderRequest(
+      baseValues({ selectedItem: chargedItem, mode: "sell", charges: "0" }),
+    );
+    expect(chargedOk.ok).toBe(true);
+    if (chargedOk.ok) {
+      expect(chargedOk.request.charges).toBe(0);
+      expect("perTrade" in chargedOk.request).toBe(false);
+    }
+    expect(
+      validateAndBuildCreateOrderRequest(
+        baseValues({ selectedItem: chargedItem, mode: "sell", charges: "4" }),
+      ).ok,
+    ).toBe(false);
+
+    const sculpture = makeItem({
+      id: "sculpture-1",
+      bulkTradable: true,
+      maxAmberStars: 1,
+      maxCyanStars: 2,
+    });
+    expect(
+      validateAndBuildCreateOrderRequest(
+        baseValues({
+          selectedItem: sculpture,
+          mode: "sell",
+          amberStars: "2",
+          cyanStars: "1",
+        }),
+      ).ok,
+    ).toBe(false);
+
+    // Official upper bounds
+    expect(
+      validateAndBuildCreateOrderRequest(baseValues({ platinum: "900001" })).ok,
+    ).toBe(false);
+    expect(
+      validateAndBuildCreateOrderRequest(baseValues({ quantity: "10000" })).ok,
+    ).toBe(false);
   });
 
   it("rejects invalid items, numbers, perTrade < 2, quantity < perTrade, and non-multiples", () => {

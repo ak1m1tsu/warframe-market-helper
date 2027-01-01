@@ -6,6 +6,7 @@ import {
   getItemName,
   hasItemAmberStars,
   hasItemBulk,
+  hasItemCharges,
   hasItemCyanStars,
   hasItemRank,
   hasItemSubtypes,
@@ -74,6 +75,7 @@ export function MarketTab({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ingame");
   const [bulkFilter, setBulkFilter] = useState<BulkFilter>("all");
   const [rankFilter, setRankFilter] = useState<string>("");
+  const [chargesFilter, setChargesFilter] = useState<string>("");
   const [subtypeFilter, setSubtypeFilter] = useState<string>("");
   const [amberFilter, setAmberFilter] = useState<string>("");
   const [cyanFilter, setCyanFilter] = useState<string>("");
@@ -83,6 +85,7 @@ export function MarketTab({
   const pickerRef = useRef<HTMLDivElement>(null);
 
   const showRank = hasItemRank(selectedItem);
+  const showCharges = hasItemCharges(selectedItem);
   const showSubtypes = hasItemSubtypes(selectedItem);
   const showAmber = hasItemAmberStars(selectedItem);
   const showCyan = hasItemCyanStars(selectedItem);
@@ -91,6 +94,7 @@ export function MarketTab({
   useEffect(() => {
     setBulkFilter("all");
     setRankFilter("");
+    setChargesFilter("");
     setSubtypeFilter("");
     setAmberFilter("");
     setCyanFilter("");
@@ -135,6 +139,7 @@ export function MarketTab({
       statusFilter,
       bulkFilter: showBulk ? bulkFilter : "all",
       rank: showRank && rankFilter !== "" ? Number(rankFilter) : undefined,
+      charges: showCharges && chargesFilter !== "" ? Number(chargesFilter) : undefined,
       subtype: showSubtypes && subtypeFilter !== "" ? subtypeFilter : undefined,
       amberStars: showAmber && amberFilter !== "" ? Number(amberFilter) : undefined,
       cyanStars: showCyan && cyanFilter !== "" ? Number(cyanFilter) : undefined,
@@ -148,10 +153,12 @@ export function MarketTab({
     bulkFilter,
     showBulk,
     rankFilter,
+    chargesFilter,
     subtypeFilter,
     amberFilter,
     cyanFilter,
     showRank,
+    showCharges,
     showSubtypes,
     showAmber,
     showCyan,
@@ -362,6 +369,10 @@ export function MarketTab({
                     item: selectedItem,
                     mode: getMarketInitialOrderMode(orderType, bulkFilter, showBulk),
                     rank: showRank && rankFilter !== "" ? rankFilter : undefined,
+                    charges:
+                      showCharges && chargesFilter !== ""
+                        ? chargesFilter
+                        : undefined,
                     subtype:
                       showSubtypes && subtypeFilter !== ""
                         ? subtypeFilter
@@ -509,6 +520,26 @@ export function MarketTab({
                     {Array.from({ length: selectedItem.maxRank + 1 }).map((_, r) => (
                       <option key={r} value={String(r)}>
                         {r}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {/* Dynamic Charges filter */}
+              {showCharges && selectedItem.maxCharges != null && (
+                <label className="flex items-center gap-1.5 text-xs text-muted">
+                  Charges
+                  <select
+                    value={chargesFilter}
+                    onChange={(e) => setChargesFilter(e.target.value)}
+                    style={{ borderRadius: "var(--ui-radius)" }}
+                    className="border border-border bg-canvas px-2.5 py-1 text-xs text-foreground outline-none focus:border-cyan"
+                  >
+                    <option value="">Any</option>
+                    {Array.from({ length: selectedItem.maxCharges + 1 }).map((_, c) => (
+                      <option key={c} value={String(c)}>
+                        {c}
                       </option>
                     ))}
                   </select>

@@ -86,49 +86,146 @@ describe("OrderFormModal", () => {
     expect(screen.getByRole("button", { name: "Create Bulk Sell" })).toBeTruthy();
   });
 
-  it("warns on non-bulkTradable items in Bulk Buy mode but still allows submission", async () => {
+  it("disables Bulk buttons and auto-downgrades non-bulk items, omitting perTrade on submit", async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const tipedoBp: ItemShort = {
+      id: "tipedo-bp-1",
+      slug: "tipedo_prime_blueprint",
+      tags: ["prime", "blueprint"],
+      i18n: {
+        en: {
+          name: "Tipedo Prime Blueprint",
+          icon: "items/images/en/tipedo_prime_set.png",
+          thumb: "items/images/en/thumbs/tipedo_prime_set.png",
+          subIcon: "sub_icons/blueprint_128x128.png",
+        },
+      },
+    };
     render(
       <OrderFormModal
         open={true}
-        items={[BULK_ITEM, NON_BULK_ITEM]}
+        items={[BULK_ITEM, tipedoBp]}
         favorites={[]}
         busy={false}
         error={null}
+        initialDraft={{ item: tipedoBp, mode: "bulk_buy" }}
         onClose={vi.fn()}
         onSubmit={onSubmit}
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Bulk Buy" }));
-    fireEvent.click(screen.getByRole("button", { name: /Rhino Prime Set/i }));
+    expect(screen.getByRole("button", { name: "Buy" }).getAttribute("aria-pressed")).toBe("true");
+    expect((screen.getByRole("button", { name: "Bulk Sell" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Bulk Buy" }) as HTMLButtonElement).disabled).toBe(true);
 
-    expect(
-      screen.getByText(/not marked as bulk-tradable in the catalog/i),
-    ).toBeTruthy();
-
-    fireEvent.change(screen.getByLabelText("Platinum (each)"), {
-      target: { value: "5" },
+    fireEvent.change(screen.getByLabelText("Platinum"), {
+      target: { value: "15" },
     });
-    fireEvent.change(screen.getByLabelText("Per Trade"), {
-      target: { value: "3" },
-    });
-    fireEvent.change(screen.getByLabelText("Total Qty"), {
-      target: { value: "6" },
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Create Bulk Buy" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create Buy Order" }));
 
     await waitFor(() => {
-      expect(onSubmit).toHaveBeenCalledWith({
-        itemId: "plain-1",
-        type: "buy",
-        platinum: 5,
-        quantity: 6,
-        perTrade: 3,
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+    const payload = onSubmit.mock.calls[0][0];
+    expect(payload).toEqual({
+      itemId: "tipedo-bp-1",
+      type: "buy",
+      platinum: 15,
+      quantity: 1,
+      visible: true,
+    });
+    expect("perTrade" in payload).toBe(false);
+  });
+
+  it("rejects perTrade > 6 on bulk items and submits valid relic subtype and charged item payloads", async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+    const relic: ItemShort = {
+      id: "relic-1",
+      slug: "axi_a1_relic",
+      tags: ["relic"],
+      bulkTradable: true,
+      subtypes: ["intact", "radiant"],
+      i18n: { en: { name: "Axi A1 Relic" } },
+    };
+    const charged: ItemShort = {
+      id: "charged-1",
+      slug: "requiem_mod_example",
+      tags: ["mod"],
+      maxCharges: 3,
+      i18n: { en: { name: "Requiem Mod Example" } },
+    };
+
+    const { rerender } = render(
+      <OrderFormModal
+        open={true}
+        items={[BULK_ITEM, relic, charged]}
+        favorites={[]}
+        busy={false}
+        error={null}
+        initialDraft={{ item: BULK_ITEM, mode: "bulk_sell" }}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText("Per Trade"), { target: { value: "7" } });
+    fireEvent.change(screen.getByLabelText("Total Qty"), { target: { value: "14" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create Bulk Sell" }));
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    rerender(
+      <OrderFormModal
+        open={true}
+        items={[BULK_ITEM, relic, charged]}
+        favorites={[]}
+        busy={false}
+        error={null}
+        initialDraft={{ item: relic, mode: "bulk_sell" }}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Create Bulk Sell" }));
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenLastCalledWith({
+        itemId: "relic-1",
+        type: "sell",
+        platinum: 10,
+        quantity: 2,
+        perTrade: 2,
         visible: true,
+        subtype: "intact",
       });
     });
+
+    onSubmit.mockClear();
+    rerender(
+      <OrderFormModal
+        open={true}
+        items={[BULK_ITEM, relic, charged]}
+        favorites={[]}
+        busy={false}
+        error={null}
+        initialDraft={{ item: charged, mode: "sell" }}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText(/Charges \(0–3\)/i), { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create Sell Order" }));
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+    const chargedPayload = onSubmit.mock.calls[0][0];
+    expect(chargedPayload).toEqual({
+      itemId: "charged-1",
+      type: "sell",
+      platinum: 10,
+      quantity: 1,
+      visible: true,
+      charges: 2,
+    });
+    expect("perTrade" in chargedPayload).toBe(false);
   });
 
   it("rejects non-multiple Total Qty and allows quick-snapping to the next valid multiple", async () => {

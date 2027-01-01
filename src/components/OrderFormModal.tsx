@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { AlertTriangle, Loader2, Search, SearchCheck, X } from "lucide-react";
+import { Loader2, Search, SearchCheck, X } from "lucide-react";
 import type { CreateOrderRequest, ItemShort, OrderWithUser } from "../types/wfm";
 import { formatIpcError } from "../lib/ipc";
 import {
   getItemName,
   hasItemAmberStars,
   hasItemBulk,
+  hasItemCharges,
   hasItemCyanStars,
   hasItemRank,
   hasItemSubtypes,
@@ -17,6 +18,9 @@ import {
   getOrderSubmitLabel,
   getOrderTypeFromMode,
   isBulkOrderMode,
+  ORDER_MAX_PER_TRADE,
+  ORDER_MAX_PLATINUM,
+  ORDER_MAX_QUANTITY,
   parseWholeNumber,
   validateAndBuildCreateOrderRequest,
   type OrderFormInitialDraft,
@@ -69,6 +73,7 @@ export function OrderFormModal({
   const [perTrade, setPerTrade] = useState("2");
   const [visible, setVisible] = useState(true);
   const [rank, setRank] = useState("0");
+  const [charges, setCharges] = useState("0");
   const [subtype, setSubtype] = useState("");
   const [amberStars, setAmberStars] = useState("0");
   const [cyanStars, setCyanStars] = useState("0");
@@ -121,6 +126,7 @@ export function OrderFormModal({
     setPerTrade(defaults.perTrade);
     setVisible(defaults.visible);
     setRank(defaults.rank);
+    setCharges(defaults.charges);
     setSubtype(defaults.subtype);
     setAmberStars(defaults.amberStars);
     setCyanStars(defaults.cyanStars);
@@ -158,14 +164,18 @@ export function OrderFormModal({
 
   const displayError = validationError ?? error;
   const showRank = hasItemRank(selectedItem);
+  const showCharges = hasItemCharges(selectedItem);
   const showSubtypes = hasItemSubtypes(selectedItem);
   const showAmber = hasItemAmberStars(selectedItem);
   const showCyan = hasItemCyanStars(selectedItem);
+  const bulkSupported = !selectedItem || hasItemBulk(selectedItem);
   const isBulk = isBulkOrderMode(mode);
-  const showBulkWarning = isBulk && selectedItem !== null && !hasItemBulk(selectedItem);
   const parsedPlat = parseWholeNumber(platinum);
   const parsedPerTrade = parseWholeNumber(perTrade);
-  const validPerTrade = parsedPerTrade !== null && parsedPerTrade >= 2 ? parsedPerTrade : 2;
+  const validPerTrade =
+    parsedPerTrade !== null && parsedPerTrade >= 2 && parsedPerTrade <= ORDER_MAX_PER_TRADE
+      ? parsedPerTrade
+      : 2;
   const bulkPreview = isBulk ? getBulkPreview(platinum, quantity, perTrade) : null;
   const orderType = getOrderTypeFromMode(mode);
   const orderTypeLabel = orderType === "sell" ? "Sell" : "Buy";
@@ -177,6 +187,7 @@ export function OrderFormModal({
     platinum: parsedPlat !== null && parsedPlat >= 1 ? parsedPlat : null,
     perTrade: isBulk ? validPerTrade : 1,
     rank: showRank ? (parseWholeNumber(rank) ?? undefined) : undefined,
+    charges: showCharges ? (parseWholeNumber(charges) ?? undefined) : undefined,
     subtype:
       showSubtypes && subtype.trim().length > 0 ? subtype.trim() : undefined,
     amberStars: showAmber ? (parseWholeNumber(amberStars) ?? undefined) : undefined,
@@ -184,13 +195,19 @@ export function OrderFormModal({
   };
 
   function handleModeChange(nextMode: OrderFormMode) {
+    if (isBulkOrderMode(nextMode) && !bulkSupported) {
+      return;
+    }
     setMode(nextMode);
     setValidationError(null);
 
     if (isBulkOrderMode(nextMode) && !isBulkOrderMode(mode)) {
       const currentPer = parseWholeNumber(perTrade);
-      const nextPerNum = currentPer !== null && currentPer >= 2 ? currentPer : 2;
-      if (currentPer === null || currentPer < 2) {
+      const nextPerNum =
+        currentPer !== null && currentPer >= 2 && currentPer <= ORDER_MAX_PER_TRADE
+          ? currentPer
+          : 2;
+      if (currentPer === null || currentPer < 2 || currentPer > ORDER_MAX_PER_TRADE) {
         setPerTrade(String(nextPerNum));
       }
       const currentQty = parseWholeNumber(quantity);
@@ -203,7 +220,11 @@ export function OrderFormModal({
   function handleSelectItem(item: ItemShort) {
     setSelectedItem(item);
     setQuery("");
+    if (!hasItemBulk(item) && isBulkOrderMode(mode)) {
+      setMode(getOrderTypeFromMode(mode));
+    }
     setRank("0");
+    setCharges("0");
     setSubtype(item.subtypes?.[0] ?? "");
     setAmberStars("0");
     setCyanStars("0");
@@ -222,6 +243,7 @@ export function OrderFormModal({
       perTrade,
       visible,
       rank,
+      charges,
       subtype,
       amberStars,
       cyanStars,
@@ -393,9 +415,15 @@ export function OrderFormModal({
               <button
                 type="button"
                 onClick={() => handleModeChange("bulk_sell")}
+                disabled={!bulkSupported}
+                title={
+                  bulkSupported
+                    ? undefined
+                    : "Bulk trading is only supported for bulk-tradable items"
+                }
                 aria-pressed={mode === "bulk_sell"}
                 style={{ borderRadius: "var(--ui-radius)" }}
-                className={`border px-3 py-2 text-xs font-semibold transition-colors ${
+                className={`border px-3 py-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                   mode === "bulk_sell"
                     ? "border-gold/70 bg-cyan/15 text-cyan"
                     : "border-border bg-canvas text-muted hover:text-foreground"
@@ -406,9 +434,15 @@ export function OrderFormModal({
               <button
                 type="button"
                 onClick={() => handleModeChange("bulk_buy")}
+                disabled={!bulkSupported}
+                title={
+                  bulkSupported
+                    ? undefined
+                    : "Bulk trading is only supported for bulk-tradable items"
+                }
                 aria-pressed={mode === "bulk_buy"}
                 style={{ borderRadius: "var(--ui-radius)" }}
-                className={`border px-3 py-2 text-xs font-semibold transition-colors ${
+                className={`border px-3 py-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                   mode === "bulk_buy"
                     ? "border-gold/70 bg-ingame/15 text-[#86efac]"
                     : "border-border bg-canvas text-muted hover:text-foreground"
@@ -418,20 +452,6 @@ export function OrderFormModal({
               </button>
             </div>
           </div>
-
-          {showBulkWarning && (
-            <div
-              role="note"
-              style={{ borderRadius: "var(--ui-radius)" }}
-              className="flex items-start gap-2 border border-gold/40 bg-gold/10 px-3 py-2 text-xs text-amber-200"
-            >
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-gold" />
-              <span>
-                This item is not marked as bulk-tradable in the catalog.
-                Warframe.market may reject this bulk order.
-              </span>
-            </div>
-          )}
 
           {/* Platinum + (Per Trade + Total Qty for bulk) or (Quantity for single) */}
           <div className={`grid gap-3 ${isBulk ? "grid-cols-3" : "grid-cols-2"}`}>
@@ -446,6 +466,7 @@ export function OrderFormModal({
                 id="order-platinum"
                 type="number"
                 min={1}
+                max={ORDER_MAX_PLATINUM}
                 step={1}
                 value={platinum}
                 onChange={(e) => setPlatinum(e.target.value)}
@@ -465,6 +486,7 @@ export function OrderFormModal({
                   id="order-per-trade"
                   type="number"
                   min={2}
+                  max={ORDER_MAX_PER_TRADE}
                   step={1}
                   value={perTrade}
                   onChange={(e) => setPerTrade(e.target.value)}
@@ -484,6 +506,7 @@ export function OrderFormModal({
                 id="order-quantity"
                 type="number"
                 min={isBulk ? validPerTrade : 1}
+                max={ORDER_MAX_QUANTITY}
                 step={isBulk ? validPerTrade : 1}
                 value={quantity}
                 onChange={(e) => setQuantity(e.target.value)}
@@ -535,7 +558,7 @@ export function OrderFormModal({
           )}
 
           {/* Dynamic Attributes */}
-          {selectedItem && (showRank || showSubtypes || showAmber || showCyan) && (
+          {selectedItem && (showRank || showCharges || showSubtypes || showAmber || showCyan) && (
             <div className="grid grid-cols-2 gap-3">
               {showRank && selectedItem.maxRank != null && (
                 <div>
@@ -555,6 +578,30 @@ export function OrderFormModal({
                     {Array.from({ length: selectedItem.maxRank + 1 }).map((_, r) => (
                       <option key={r} value={String(r)}>
                         {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {showCharges && selectedItem.maxCharges != null && (
+                <div>
+                  <label
+                    htmlFor="order-charges"
+                    className="mb-1 block text-xs font-medium text-muted"
+                  >
+                    Charges (0–{selectedItem.maxCharges})
+                  </label>
+                  <select
+                    id="order-charges"
+                    value={charges}
+                    onChange={(e) => setCharges(e.target.value)}
+                    style={{ borderRadius: "var(--ui-radius)" }}
+                    className="w-full border border-border bg-canvas px-3 py-2 text-sm text-foreground outline-none focus:border-cyan"
+                  >
+                    {Array.from({ length: selectedItem.maxCharges + 1 }).map((_, c) => (
+                      <option key={c} value={String(c)}>
+                        {c}
                       </option>
                     ))}
                   </select>

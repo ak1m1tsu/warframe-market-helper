@@ -22,8 +22,12 @@ import {
   getItemName,
   getOrderPerTrade,
   hasItemBulk,
-  isBulkOrder,
 } from "../lib/filters";
+import {
+  ORDER_MAX_PER_TRADE,
+  ORDER_MAX_PLATINUM,
+  ORDER_MAX_QUANTITY,
+} from "../lib/orderForm";
 import { ItemImage } from "./ItemImage";
 import { MarketCheckDrawer } from "./MarketCheckDrawer";
 
@@ -172,12 +176,27 @@ export function MyOrdersTab({
     const draft = drafts[order.id];
     if (!draft) return;
     const item = itemById.get(order.itemId);
-    const supportsBulk = hasItemBulk(item) || isBulkOrder(order);
-    const plat = Math.max(1, Math.round(Number(draft.platinum) || order.platinum));
-    const qty = Math.max(1, Math.round(Number(draft.quantity) || order.quantity));
+    const supportsBulk = hasItemBulk(item);
+    const plat = Math.round(Number(draft.platinum) || order.platinum);
+    const qty = Math.round(Number(draft.quantity) || order.quantity);
     const perTrade = supportsBulk
-      ? Math.max(1, Math.round(Number(draft.perTrade) || getOrderPerTrade(order)))
+      ? Math.round(Number(draft.perTrade) || getOrderPerTrade(order))
       : 1;
+
+    if (plat < 1 || plat > ORDER_MAX_PLATINUM) {
+      onNotify(`Platinum must be between 1 and ${ORDER_MAX_PLATINUM}.`, "error");
+      return;
+    }
+
+    if (qty < 1 || qty > ORDER_MAX_QUANTITY) {
+      onNotify(`Quantity must be between 1 and ${ORDER_MAX_QUANTITY}.`, "error");
+      return;
+    }
+
+    if (supportsBulk && (perTrade < 1 || perTrade > ORDER_MAX_PER_TRADE)) {
+      onNotify(`Per Trade must be between 1 and ${ORDER_MAX_PER_TRADE}.`, "error");
+      return;
+    }
 
     if (supportsBulk && qty < perTrade) {
       onNotify(`Quantity must be at least Per Trade (${perTrade}).`, "error");
@@ -277,7 +296,7 @@ export function MyOrdersTab({
               const item = itemById.get(order.itemId);
               const itemName = item ? getItemName(item) : order.itemId;
               const basePerTrade = getOrderPerTrade(order);
-              const supportsBulk = hasItemBulk(item) || isBulkOrder(order);
+              const supportsBulk = hasItemBulk(item);
               const draft = drafts[order.id] ?? {
                 platinum: String(order.platinum),
                 quantity: String(order.quantity),
@@ -363,6 +382,7 @@ export function MyOrdersTab({
                         <input
                           type="number"
                           min={1}
+                          max={ORDER_MAX_PLATINUM}
                           step={1}
                           value={draft.platinum}
                           onChange={(e) =>
@@ -384,6 +404,7 @@ export function MyOrdersTab({
                         <input
                           type="number"
                           min={1}
+                          max={ORDER_MAX_QUANTITY}
                           step={1}
                           value={draft.quantity}
                           onChange={(e) =>
@@ -404,6 +425,7 @@ export function MyOrdersTab({
                           <input
                             type="number"
                             min={1}
+                            max={ORDER_MAX_PER_TRADE}
                             step={1}
                             value={draft.perTrade}
                             onChange={(e) =>
