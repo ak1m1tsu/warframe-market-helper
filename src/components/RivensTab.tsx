@@ -15,6 +15,7 @@ import type {
   RivenSniperSnapshot,
   RivenSortBy,
   RivenWeapon,
+  RivenWeaponDetailsEntry,
 } from "../types/wfm";
 import * as ipc from "../lib/ipc";
 import {
@@ -26,6 +27,7 @@ import { RivenFilterPanel } from "./RivenFilterPanel";
 import { RivenCard } from "./RivenCard";
 import { RivenSniperPanel } from "./RivenSniperPanel";
 import { RivenSniperModal } from "./RivenSniperModal";
+import { RivenDetailsModal } from "./RivenDetailsModal";
 
 interface RivensTabProps {
   weapons: RivenWeapon[];
@@ -77,6 +79,73 @@ export function RivensTab({
   const [modalBusy, setModalBusy] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
   const [sniperBusyId, setSniperBusyId] = useState<string | null>(null);
+
+  // Details modal navigation stack & lazy WFCD weapon details cache
+  const [detailsStack, setDetailsStack] = useState<RivenListing[]>([]);
+  const [weaponDetailsMap, setWeaponDetailsMap] = useState<Record<
+    string,
+    RivenWeaponDetailsEntry
+  > | null>(null);
+  const [weaponDetailsLoading, setWeaponDetailsLoading] = useState(false);
+
+  const activeDetailsListing =
+    detailsStack.length > 0 ? detailsStack[detailsStack.length - 1] : null;
+  const activeDetailsWeapon = useMemo(() => {
+    if (!activeDetailsListing) return null;
+    const slug = activeDetailsListing.weaponSlug.toLowerCase();
+    return (
+      weapons.find((w) => w.slug.toLowerCase() === slug) ??
+      weapons.find(
+        (w) => w.name.toLowerCase() === activeDetailsListing.weaponName.toLowerCase(),
+      ) ??
+      null
+    );
+  }, [activeDetailsListing, weapons]);
+  const activeWeaponDetails = useMemo(() => {
+    if (!activeDetailsListing || !weaponDetailsMap) return null;
+    return (
+      weaponDetailsMap[activeDetailsListing.weaponSlug.toLowerCase()] ?? null
+    );
+  }, [activeDetailsListing, weaponDetailsMap]);
+
+  async function ensureWeaponDetailsLoaded(forceRefresh = false) {
+    if (weaponDetailsLoading) return;
+    if (!forceRefresh && weaponDetailsMap !== null) return;
+    setWeaponDetailsLoading(true);
+    try {
+      const res = await ipc.getRivenWeaponDetails(forceRefresh);
+      setWeaponDetailsMap(res.weapons);
+      if (res.warning) {
+        onNotify(res.warning, "info");
+      }
+    } catch {
+      // Non-fatal: modal falls back to WFM catalog disposition and estimated recs.
+    } finally {
+      setWeaponDetailsLoading(false);
+    }
+  }
+
+  function handleOpenDetails(listing: RivenListing) {
+    setDetailsStack([listing]);
+    void ensureWeaponDetailsLoaded(false);
+  }
+
+  function handleSelectSimilar(listing: RivenListing) {
+    setDetailsStack((prev) => [...prev, listing]);
+  }
+
+  function handleDetailsBack() {
+    setDetailsStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
+  }
+
+  function handleCloseDetails() {
+    setDetailsStack([]);
+  }
+
+  async function handleRefreshCatalogAll() {
+    await onRefreshCatalog();
+    void ensureWeaponDetailsLoaded(true);
+  }
 
   const activeSniperCount = useMemo(
     () => sniperSnapshot.configs.filter((c) => c.enabled).length,
@@ -251,7 +320,7 @@ export function RivensTab({
         <button
           type="button"
           disabled={catalogLoading}
-          onClick={onRefreshCatalog}
+          onClick={handleRefreshCatalogAll}
           style={{ borderRadius: "var(--ui-radius)" }}
           className="flex items-center gap-1.5 border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-muted transition-colors hover:border-cyan/60 hover:text-foreground disabled:opacity-50"
           title="Refresh Riven weapon & attribute catalog"
@@ -280,6 +349,7 @@ export function RivensTab({
           onClearHits={handleClearHits}
           onOpenDiscordSettings={onOpenDiscordSettings}
           onCopyWhisper={onCopyWhisper}
+          onOpenDetails={handleOpenDetails}
           onNotify={onNotify}
         />
       ) : (
@@ -428,6 +498,7 @@ export function RivensTab({
                     key={`${listing.source}-${listing.id}`}
                     listing={listing}
                     onCopyWhisper={onCopyWhisper}
+                    onOpenDetails={handleOpenDetails}
                     onError={(msg) => onNotify(msg, "error")}
                   />
                 ))}
@@ -475,6 +546,20 @@ export function RivensTab({
         error={modalError}
         onClose={() => !modalBusy && setModalOpen(false)}
         onSave={handleSaveSniper}
+      />
+
+      <RivenDetailsModal
+        open={activeDetailsListing !== null}
+        listing={activeDetailsListing}
+        weapon={activeDetailsWeapon}
+        weaponDetails={activeWeaponDetails}
+        attributes={attributes}
+        canGoBack={detailsStack.length > 1}
+        onBack={handleDetailsBack}
+        onSelectSimilar={handleSelectSimilar}
+        onClose={handleCloseDetails}
+        onCopyWhisper={onCopyWhisper}
+        onError={(msg) => onNotify(msg, "error")}
       />
     </div>
   );

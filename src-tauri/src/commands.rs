@@ -12,9 +12,10 @@ use crate::logger::LogEntry;
 use crate::riven::matcher::validate_filter;
 use crate::riven::models::{
     RivenCatalogCache, RivenCatalogResponse, RivenSearchFilter, RivenSearchResponse,
-    RivenSniperConfig, RivenSniperSnapshot,
+    RivenSniperConfig, RivenSniperSnapshot, RivenWeaponDetailsCache, RivenWeaponDetailsResponse,
 };
 use crate::riven::search::execute_riven_search;
+use crate::riven::variants::fetch_wfcd_weapon_details;
 use crate::state::{handle_auth_expired, AppState};
 use crate::storage;
 use crate::tray;
@@ -845,6 +846,69 @@ pub async fn get_riven_catalog(
     force_refresh: bool,
 ) -> Result<RivenCatalogResponse, AppError> {
     load_or_fetch_riven_catalog(&state, force_refresh).await
+}
+
+#[tauri::command]
+pub async fn get_riven_weapon_details(
+    state: State<'_, AppState>,
+    force_refresh: bool,
+) -> Result<RivenWeaponDetailsResponse, AppError> {
+    let now = Utc::now().timestamp();
+    if !force_refresh {
+        if let Some(cache) = state.riven_variants.read().await.clone() {
+            if storage::is_riven_variants_fresh(&cache, now) {
+                return Ok(RivenWeaponDetailsResponse {
+                    weapons: cache.weapons,
+                    fetched_at_unix: cache.fetched_at_unix,
+                    from_cache: true,
+                    warning: None,
+                });
+            }
+        }
+    }
+
+    let catalog = load_or_fetch_riven_catalog(&state, false).await?;
+    let (weapons, warning) =
+        fetch_wfcd_weapon_details(&state.http, &catalog.weapons, &state.logger).await;
+
+    if weapons.is_empty() {
+        if let Some(stale) = state.riven_variants.read().await.clone() {
+            return Ok(RivenWeaponDetailsResponse {
+                weapons: stale.weapons,
+                fetched_at_unix: stale.fetched_at_unix,
+                from_cache: true,
+                warning,
+            });
+        }
+        return Ok(RivenWeaponDetailsResponse {
+            weapons,
+            fetched_at_unix: now,
+            from_cache: false,
+            warning,
+        });
+    }
+
+    let cache = RivenWeaponDetailsCache {
+        fetched_at_unix: now,
+        weapons: weapons.clone(),
+    };
+    if let Err(err) = storage::save_riven_variants_cache(&state.data_dir, &cache) {
+        state
+            .logger
+            .warn("riven", format!("Failed to persist riven variants cache: {err}"));
+    }
+    *state.riven_variants.write().await = Some(cache);
+    state.logger.info(
+        "riven",
+        format!("Cached WFCD variant details for {} weapons", weapons.len()),
+    );
+
+    Ok(RivenWeaponDetailsResponse {
+        weapons,
+        fetched_at_unix: now,
+        from_cache: false,
+        warning,
+    })
 }
 
 #[tauri::command]

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use crate::error::AppError;
-use crate::riven::models::{RivenCatalogCache, RivenSniperConfig};
+use crate::riven::models::{RivenCatalogCache, RivenSniperConfig, RivenWeaponDetailsCache};
 use crate::wfm::models::{DiscordSettings, ImageCacheStats, ItemsCache, ProxySettings, UpdateSettings};
 
 const KEYRING_SERVICE: &str = "warframe-market-helper";
@@ -19,6 +19,7 @@ const PROXY_SETTINGS_FILE: &str = "proxy_settings.json";
 const DISCORD_SETTINGS_FILE: &str = "discord_settings.json";
 const UPDATE_SETTINGS_FILE: &str = "update_settings.json";
 const RIVEN_CATALOG_CACHE_FILE: &str = "riven_catalog_cache.json";
+const RIVEN_VARIANTS_CACHE_FILE: &str = "riven_variants_cache.json";
 const RIVEN_SNIPERS_FILE: &str = "riven_snipers.json";
 const IMAGE_CACHE_DIR: &str = "image_cache";
 
@@ -251,6 +252,35 @@ pub fn save_riven_catalog_cache(
     let content = serde_json::to_string(cache)?;
     fs::write(&path, content)
         .map_err(|e| AppError::Storage(format!("Failed to write riven catalog cache: {e}")))
+}
+
+pub fn is_riven_variants_fresh(cache: &RivenWeaponDetailsCache, now_unix: i64) -> bool {
+    let age = now_unix.saturating_sub(cache.fetched_at_unix);
+    (0..ITEMS_CACHE_TTL_SECS).contains(&age)
+}
+
+pub fn load_riven_variants_cache(
+    data_dir: &Path,
+) -> Result<Option<RivenWeaponDetailsCache>, AppError> {
+    let path = data_dir.join(RIVEN_VARIANTS_CACHE_FILE);
+    if !path.exists() {
+        return Ok(None);
+    }
+    let content = fs::read_to_string(&path)
+        .map_err(|e| AppError::Storage(format!("Failed to read riven variants cache: {e}")))?;
+    let cache: RivenWeaponDetailsCache = serde_json::from_str(&content)?;
+    Ok(Some(cache))
+}
+
+pub fn save_riven_variants_cache(
+    data_dir: &Path,
+    cache: &RivenWeaponDetailsCache,
+) -> Result<(), AppError> {
+    ensure_dir(data_dir)?;
+    let path = data_dir.join(RIVEN_VARIANTS_CACHE_FILE);
+    let content = serde_json::to_string(cache)?;
+    fs::write(&path, content)
+        .map_err(|e| AppError::Storage(format!("Failed to write riven variants cache: {e}")))
 }
 
 pub fn load_riven_snipers(data_dir: &Path) -> Result<Vec<RivenSniperConfig>, AppError> {
@@ -571,6 +601,61 @@ mod tests {
         assert!(!is_riven_catalog_fresh(
             &loaded,
             1_700_000_000 + ITEMS_CACHE_TTL_SECS
+        ));
+    }
+
+    #[test]
+    fn riven_variants_cache_round_trip_and_ttl() {
+        use std::collections::HashMap;
+        use crate::riven::models::{
+            RivenWeaponCombatProfile, RivenWeaponDetailsCache, RivenWeaponDetailsEntry,
+            RivenWeaponVariant,
+        };
+
+        let dir = TempDir::new("riven_variants_cache");
+        assert!(load_riven_variants_cache(dir.path()).unwrap().is_none());
+
+        let mut weapons = HashMap::new();
+        weapons.insert(
+            "phantasma".to_string(),
+            RivenWeaponDetailsEntry {
+                weapon_slug: "phantasma".to_string(),
+                variants: vec![
+                    RivenWeaponVariant {
+                        name: "Phantasma".to_string(),
+                        disposition: 1.2,
+                        is_base: true,
+                    },
+                    RivenWeaponVariant {
+                        name: "Phantasma Prime".to_string(),
+                        disposition: 0.7,
+                        is_base: false,
+                    },
+                ],
+                combat_profile: Some(RivenWeaponCombatProfile {
+                    critical_chance: Some(0.03),
+                    critical_multiplier: Some(1.5),
+                    status_chance: Some(0.37),
+                    impact_share: Some(0.0),
+                    puncture_share: Some(0.0),
+                    slash_share: Some(0.0),
+                }),
+            },
+        );
+
+        let cache = RivenWeaponDetailsCache {
+            fetched_at_unix: 1_700_000_000,
+            weapons,
+        };
+
+        save_riven_variants_cache(dir.path(), &cache).unwrap();
+        let loaded = load_riven_variants_cache(dir.path()).unwrap().unwrap();
+        assert_eq!(loaded, cache);
+
+        assert!(is_riven_variants_fresh(&loaded, 1_700_000_000 + 60));
+        assert!(!is_riven_variants_fresh(
+            &loaded,
+            1_700_000_000 + 25 * 3600
         ));
     }
 

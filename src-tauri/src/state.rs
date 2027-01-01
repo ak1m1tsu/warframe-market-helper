@@ -8,7 +8,7 @@ use tokio::sync::{Mutex, RwLock};
 
 use crate::discord::DiscordNotifier;
 use crate::logger::AppLogger;
-use crate::riven::models::RivenCatalogCache;
+use crate::riven::models::{RivenCatalogCache, RivenWeaponDetailsCache};
 use crate::riven::riven_market::RivenMarketClient;
 use crate::riven::sniper::RivenSniperManager;
 use crate::storage;
@@ -35,6 +35,7 @@ pub struct AppState {
     pub ws_state: RwLock<WsConnectionState>,
     pub items_cache: RwLock<Option<ItemsCache>>,
     pub riven_catalog: Arc<RwLock<Option<RivenCatalogCache>>>,
+    pub riven_variants: RwLock<Option<RivenWeaponDetailsCache>>,
     pub favorites: RwLock<Vec<String>>,
     pub my_orders: RwLock<Vec<Order>>,
     pub proxy_settings: RwLock<ProxySettings>,
@@ -55,6 +56,7 @@ impl AppState {
         data_dir: PathBuf,
         items_cache: Option<ItemsCache>,
         riven_catalog: Arc<RwLock<Option<RivenCatalogCache>>>,
+        riven_variants: Option<RivenWeaponDetailsCache>,
         favorites: Vec<String>,
         proxy_settings: ProxySettings,
     ) -> Self {
@@ -73,6 +75,7 @@ impl AppState {
             ws_state: RwLock::new(WsConnectionState::Disconnected),
             items_cache: RwLock::new(items_cache),
             riven_catalog,
+            riven_variants: RwLock::new(riven_variants),
             favorites: RwLock::new(favorites),
             my_orders: RwLock::new(Vec::new()),
             proxy_settings: RwLock::new(proxy_settings),

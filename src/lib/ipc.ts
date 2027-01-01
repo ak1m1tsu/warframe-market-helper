@@ -20,6 +20,7 @@ import {
   type RivenSearchResponse,
   type RivenSniperConfig,
   type RivenSniperSnapshot,
+  type RivenWeaponDetailsResponse,
   type SaveDiscordSettingsRequest,
   type Transaction,
   type UpdateCheckResult,
@@ -178,6 +179,14 @@ export function getRivenCatalog(
   forceRefresh: boolean,
 ): Promise<RivenCatalogResponse> {
   return invoke<RivenCatalogResponse>("get_riven_catalog", { forceRefresh });
+}
+
+export function getRivenWeaponDetails(
+  forceRefresh: boolean,
+): Promise<RivenWeaponDetailsResponse> {
+  return invoke<RivenWeaponDetailsResponse>("get_riven_weapon_details", {
+    forceRefresh,
+  });
 }
 
 export function searchRivens(

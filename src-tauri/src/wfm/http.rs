@@ -31,6 +31,32 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const ASSET_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_ASSET_BYTES: usize = 5 * 1024 * 1024;
 const MAX_CONCURRENT_ASSETS: usize = 6;
+const MAX_EXTERNAL_JSON_BYTES: usize = 25 * 1024 * 1024;
+const ALLOWED_EXTERNAL_JSON_HOSTS: &[&str] = &["raw.githubusercontent.com", "cdn.jsdelivr.net"];
+
+pub fn validate_external_json_url(raw_url: &str) -> Result<Url, AppError> {
+    let parsed = Url::parse(raw_url.trim())
+        .map_err(|e| AppError::Validation(format!("Invalid external JSON URL: {e}")))?;
+    if parsed.scheme() != "https" {
+        return Err(AppError::Validation(
+            "External JSON URL must use https".to_string(),
+        ));
+    }
+    let Some(host) = parsed.host_str() else {
+        return Err(AppError::Validation(
+            "External JSON URL missing host".to_string(),
+        ));
+    };
+    if !ALLOWED_EXTERNAL_JSON_HOSTS
+        .iter()
+        .any(|allowed| host.eq_ignore_ascii_case(allowed))
+    {
+        return Err(AppError::Validation(format!(
+            "External JSON host is not allowed: {host}"
+        )));
+    }
+    Ok(parsed)
+}
 
 /// Normalize a WFM static asset path or full WFM static URL.
 /// Rejects external URLs, path traversal (`..`), backslashes, and control characters.
@@ -564,6 +590,42 @@ impl WfmHttpClient {
         let body = self.check_response(resp, false).await?;
         let envelope: WfmAuctionSearchEnvelope = serde_json::from_str(&body)?;
         Ok(envelope.payload.auctions)
+    }
+
+    pub async fn get_external_json_text(&self, raw_url: &str) -> Result<String, AppError> {
+        let url = validate_external_json_url(raw_url)?;
+        let resp = self
+            .asset_client()
+            .get(url)
+            .header(ACCEPT, HeaderValue::from_static("application/json"))
+            .send()
+            .await?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(AppError::Api {
+                status: status.as_u16(),
+                message: format!("External JSON fetch returned HTTP {}", status.as_u16()),
+            });
+        }
+        if let Some(len) = resp.content_length() {
+            if len as usize > MAX_EXTERNAL_JSON_BYTES {
+                return Err(AppError::Validation(format!(
+                    "External JSON exceeds size limit ({len} bytes)"
+                )));
+            }
+        }
+        let bytes = resp.bytes().await?;
+        if bytes.len() > MAX_EXTERNAL_JSON_BYTES {
+            return Err(AppError::Validation(format!(
+                "External JSON exceeds size limit ({} bytes)",
+                bytes.len()
+            )));
+        }
+        String::from_utf8(bytes.to_vec())
+            .map_err(|e| AppError::Api {
+                status: 502,
+                message: format!("Invalid UTF-8 in external JSON: {e}"),
+            })
     }
 }
 
@@ -1152,6 +1214,33 @@ mod tests {
                 url: "   ".to_string(),
             })
             .is_err());
+    }
+
+    #[test]
+    fn validate_external_json_url_allowlist() {
+        assert!(validate_external_json_url(
+            "https://raw.githubusercontent.com/WFCD/warframe-items/master/data/json/Primary.json"
+        )
+        .is_ok());
+        assert!(validate_external_json_url(
+            "https://cdn.jsdelivr.net/gh/WFCD/warframe-items@master/data/json/Primary.json"
+        )
+        .is_ok());
+
+        assert!(matches!(
+            validate_external_json_url(
+                "http://raw.githubusercontent.com/WFCD/warframe-items/master/data/json/Primary.json"
+            ),
+            Err(AppError::Validation(_))
+        ));
+        assert!(matches!(
+            validate_external_json_url("https://evil.example.com/a.json"),
+            Err(AppError::Validation(_))
+        ));
+        assert!(matches!(
+            validate_external_json_url("not a url"),
+            Err(AppError::Validation(_))
+        ));
     }
 
     #[tokio::test]

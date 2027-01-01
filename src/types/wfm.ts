@@ -343,6 +343,34 @@ export interface RivenSniperSnapshot {
   recentHits: RivenSniperHit[];
 }
 
+export interface RivenWeaponVariant {
+  name: string;
+  disposition: number;
+  isBase: boolean;
+}
+
+export interface RivenWeaponCombatProfile {
+  criticalChance?: number;
+  criticalMultiplier?: number;
+  statusChance?: number;
+  impactShare?: number;
+  punctureShare?: number;
+  slashShare?: number;
+}
+
+export interface RivenWeaponDetailsEntry {
+  weaponSlug: string;
+  variants: RivenWeaponVariant[];
+  combatProfile?: RivenWeaponCombatProfile;
+}
+
+export interface RivenWeaponDetailsResponse {
+  weapons: Record<string, RivenWeaponDetailsEntry>;
+  fetchedAtUnix: number;
+  fromCache: boolean;
+  warning?: string;
+}
+
 export type UpdateChannel = "stable" | "dev";
 
 export interface UpdateSettings {

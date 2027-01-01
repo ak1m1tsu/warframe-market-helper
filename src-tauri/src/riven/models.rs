@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -344,4 +345,57 @@ pub struct RivenSniperSnapshot {
     pub configs: Vec<RivenSniperConfig>,
     pub states: Vec<RivenSniperRuntimeState>,
     pub recent_hits: Vec<RivenSniperHit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RivenWeaponVariant {
+    pub name: String,
+    pub disposition: f64,
+    #[serde(default)]
+    pub is_base: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RivenWeaponCombatProfile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub critical_chance: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub critical_multiplier: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_chance: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub impact_share: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub puncture_share: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slash_share: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RivenWeaponDetailsEntry {
+    pub weapon_slug: String,
+    #[serde(default)]
+    pub variants: Vec<RivenWeaponVariant>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub combat_profile: Option<RivenWeaponCombatProfile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RivenWeaponDetailsCache {
+    pub fetched_at_unix: i64,
+    pub weapons: HashMap<String, RivenWeaponDetailsEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RivenWeaponDetailsResponse {
+    pub weapons: HashMap<String, RivenWeaponDetailsEntry>,
+    pub fetched_at_unix: i64,
+    pub from_cache: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }

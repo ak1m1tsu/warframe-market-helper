@@ -6,6 +6,7 @@ import {
   Copy,
   Crosshair,
   ExternalLink,
+  Info,
   Pencil,
   Play,
   Plus,
@@ -19,6 +20,7 @@ import type {
   RivenSniperRuntimeState,
   RivenSniperSnapshot,
   RivenSniperStatus,
+  RivenListing,
   RivenWeapon,
 } from "../types/wfm";
 import * as ipc from "../lib/ipc";
@@ -38,6 +40,7 @@ interface RivenSniperPanelProps {
   onClearHits: () => void;
   onOpenDiscordSettings: () => void;
   onCopyWhisper: (message: string, sellerName: string) => Promise<void> | void;
+  onOpenDetails?: (listing: RivenListing) => void;
   onNotify: (text: string, tone?: "success" | "error" | "info") => void;
 }
 
@@ -92,6 +95,7 @@ export function RivenSniperPanel({
   onClearHits,
   onOpenDiscordSettings,
   onCopyWhisper,
+  onOpenDetails,
   onNotify,
 }: RivenSniperPanelProps) {
   const [copiedHitId, setCopiedHitId] = useState<string | null>(null);
@@ -472,6 +476,18 @@ export function RivenSniperPanel({
                         </>
                       )}
                     </button>
+                    {onOpenDetails && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenDetails(listing)}
+                        style={{ borderRadius: "var(--ui-radius)" }}
+                        className="flex items-center gap-1 border border-border bg-elevated px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-cyan/60 hover:text-cyan"
+                        title="View detailed stats, grades, and similar rivens"
+                      >
+                        <Info className="h-3.5 w-3.5" />
+                        Details
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleOpenUrl(listing.listingUrl)}

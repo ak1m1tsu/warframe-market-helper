@@ -90,6 +90,7 @@ pub fn run() {
             let riven_catalog = Arc::new(RwLock::new(
                 storage::load_riven_catalog_cache(&data_dir).unwrap_or(None),
             ));
+            let riven_variants = storage::load_riven_variants_cache(&data_dir).unwrap_or(None);
             let riven_snipers = storage::load_riven_snipers(&data_dir).unwrap_or_default();
             let riven_sniper = RivenSniperManager::spawn(
                 app.handle().clone(),
@@ -116,6 +117,7 @@ pub fn run() {
                 data_dir,
                 items_cache,
                 riven_catalog,
+                riven_variants,
                 favorites,
                 proxy_settings,
             ));
@@ -167,6 +169,7 @@ pub fn run() {
             commands::save_discord_settings,
             commands::test_discord_webhook,
             commands::get_riven_catalog,
+            commands::get_riven_weapon_details,
             commands::search_rivens,
             commands::get_riven_snipers,
             commands::save_riven_sniper,

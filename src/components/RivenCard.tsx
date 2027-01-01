@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Copy, ExternalLink, MessageSquareText } from "lucide-react";
+import { Check, Copy, ExternalLink, Info, MessageSquareText } from "lucide-react";
 import type { RivenListing, RivenSellerStatus } from "../types/wfm";
 import * as ipc from "../lib/ipc";
 import { formatRivenAttrValue } from "../lib/riven";
@@ -7,6 +7,7 @@ import { formatRivenAttrValue } from "../lib/riven";
 interface RivenCardProps {
   listing: RivenListing;
   onCopyWhisper: (message: string, sellerName: string) => Promise<void> | void;
+  onOpenDetails?: (listing: RivenListing) => void;
   onError?: (message: string) => void;
 }
 
@@ -52,7 +53,12 @@ function getSellerStatusBadge(status: RivenSellerStatus) {
   }
 }
 
-export function RivenCard({ listing, onCopyWhisper, onError }: RivenCardProps) {
+export function RivenCard({
+  listing,
+  onCopyWhisper,
+  onOpenDetails,
+  onError,
+}: RivenCardProps) {
   const [copied, setCopied] = useState(false);
   const [showNote, setShowNote] = useState(false);
 
@@ -237,6 +243,19 @@ export function RivenCard({ listing, onCopyWhisper, onError }: RivenCardProps) {
             </>
           )}
         </button>
+
+        {onOpenDetails && (
+          <button
+            type="button"
+            onClick={() => onOpenDetails(listing)}
+            style={{ borderRadius: "var(--ui-radius)" }}
+            className="flex items-center gap-1 border border-border bg-elevated px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-cyan/60 hover:text-cyan"
+            title="View detailed stats, grades, and similar rivens"
+          >
+            <Info className="h-3.5 w-3.5" />
+            Details
+          </button>
+        )}
 
         <button
           type="button"
