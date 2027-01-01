@@ -10,7 +10,10 @@ import {
   filterAndSortRivenListingsClient,
   type RivenSourceTab,
 } from "./riven";
-import type { RivenRecommendationProfile } from "./rivenRecommendations";
+import {
+  getRivenRecommendations,
+  type RivenRecommendationProfile,
+} from "./rivenRecommendations";
 
 export type RivenRollLetterGrade =
   | "S"
@@ -52,10 +55,19 @@ export interface OverallGradeEvaluation {
   summary: string;
 }
 
+export interface RivenListingGradeSummary {
+  baselineVariant: RivenWeaponVariant | null;
+  recommendations: RivenRecommendationProfile;
+  modifiers: EvaluatedRivenModifier[];
+  overall: OverallGradeEvaluation;
+}
+
 export interface SimilarRivenItem {
   listing: RivenListing;
   matchPercent: number;
   overallGrade: RivenOverallGrade;
+  overallGradeSummary: string;
+  evaluatedModifiers: EvaluatedRivenModifier[];
 }
 
 type RivenClass = "rifle" | "shotgun" | "pistol" | "melee" | "archgun";
@@ -642,6 +654,47 @@ export function evaluateOverallRivenGrade(
   };
 }
 
+export function evaluateRivenListingGrades(
+  listing: RivenListing,
+  weapon: RivenWeapon | null | undefined,
+  weaponDetails?: RivenWeaponDetailsEntry | null,
+): RivenListingGradeSummary {
+  const variants = resolveWeaponVariants(weapon, weaponDetails);
+  const baselineVariant = detectBaselineVariant(
+    listing,
+    weapon?.rivenType,
+    variants,
+  );
+  const recommendations = getRivenRecommendations(
+    listing.weaponSlug,
+    weapon?.rivenType,
+    weaponDetails?.combatProfile ?? null,
+  );
+  const listingRank =
+    typeof listing.modRank === "number" && Number.isFinite(listing.modRank)
+      ? clamp(Math.round(listing.modRank), 0, 8)
+      : 8;
+  const modifiers = evaluateRivenModifiers(
+    listing,
+    weapon,
+    baselineVariant,
+    listingRank,
+    recommendations,
+    baselineVariant,
+  );
+  const overall = evaluateOverallRivenGrade(
+    listing,
+    recommendations,
+    modifiers,
+  );
+  return {
+    baselineVariant,
+    recommendations,
+    modifiers,
+    overall,
+  };
+}
+
 export function scoreAndFilterSimilarRivens(
   targetListing: RivenListing,
   candidates: RivenListing[],
@@ -650,6 +703,7 @@ export function scoreAndFilterSimilarRivens(
   weapon: RivenWeapon | null | undefined,
   recommendations: RivenRecommendationProfile,
   baselineVariant: RivenWeaponVariant | null,
+  variants?: RivenWeaponVariant[],
 ): SimilarRivenItem[] {
   const targetKeys = new Set(
     targetListing.attributes.map(
@@ -659,7 +713,14 @@ export function scoreAndFilterSimilarRivens(
   const targetCount = targetListing.attributes.length;
 
   const scoredListings: RivenListing[] = [];
-  const gradeByKey = new Map<string, RivenOverallGrade>();
+  const gradeByKey = new Map<
+    string,
+    {
+      overallGrade: RivenOverallGrade;
+      overallGradeSummary: string;
+      evaluatedModifiers: EvaluatedRivenModifier[];
+    }
+  >();
 
   for (const candidate of candidates) {
     if (
@@ -686,13 +747,18 @@ export function scoreAndFilterSimilarRivens(
       matchPercent,
     };
 
+    const candidateVariant =
+      variants && variants.length > 0
+        ? detectBaselineVariant(clonedListing, weapon?.rivenType, variants)
+        : baselineVariant;
+
     const mods = evaluateRivenModifiers(
       clonedListing,
       weapon,
-      baselineVariant,
+      candidateVariant,
       typeof clonedListing.modRank === "number" ? clonedListing.modRank : 8,
       recommendations,
-      baselineVariant,
+      candidateVariant,
     );
     const overall = evaluateOverallRivenGrade(
       clonedListing,
@@ -700,7 +766,11 @@ export function scoreAndFilterSimilarRivens(
       mods,
     );
 
-    gradeByKey.set(`${clonedListing.source}:${clonedListing.id}`, overall.grade);
+    gradeByKey.set(`${clonedListing.source}:${clonedListing.id}`, {
+      overallGrade: overall.grade,
+      overallGradeSummary: overall.summary,
+      evaluatedModifiers: mods,
+    });
     scoredListings.push(clonedListing);
   }
 
@@ -710,9 +780,14 @@ export function scoreAndFilterSimilarRivens(
     sortBy,
   );
 
-  return ordered.map((listing) => ({
-    listing,
-    matchPercent: listing.matchPercent,
-    overallGrade: gradeByKey.get(`${listing.source}:${listing.id}`) ?? "Decent",
-  }));
+  return ordered.map((listing) => {
+    const info = gradeByKey.get(`${listing.source}:${listing.id}`);
+    return {
+      listing,
+      matchPercent: listing.matchPercent,
+      overallGrade: info?.overallGrade ?? "Decent",
+      overallGradeSummary: info?.overallGradeSummary ?? "",
+      evaluatedModifiers: info?.evaluatedModifiers ?? [],
+    };
+  });
 }

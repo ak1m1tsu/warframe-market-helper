@@ -344,4 +344,95 @@ describe("RivensTab Riven Details E2E", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
   });
+
+  it("Search displays graded Riven cards matching Details header and unified Similar Rivens cards", async () => {
+    render(
+      <RivensTab
+        weapons={WEAPONS}
+        attributes={ATTRS}
+        catalogLoading={false}
+        onRefreshCatalog={vi.fn()}
+        sniperSnapshot={{ configs: [], states: [], recentHits: [] }}
+        onSniperSnapshotChange={vi.fn()}
+        discordConfig={{
+          enabled: false,
+          notifyTradeClosed: true,
+          notifyAuthExpired: true,
+          notifyWsDisconnect: true,
+          notifyRivenSniper: true,
+          hasWebhookUrl: false,
+          delivery: {},
+        }}
+        onOpenDiscordSettings={vi.fn()}
+        onCopyWhisper={vi.fn()}
+        onNotify={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getAllByRole("button", { name: /^Search$/i })[1]);
+    await waitFor(() => {
+      expect(screen.getByText("Hexa-satimna")).toBeTruthy();
+      expect(screen.getByText("Sati-hexatox")).toBeTruthy();
+    });
+
+    // Search cards display formatted prices, overall grade badges, and roll letter grades
+    expect(screen.getByText("2,300p")).toBeTruthy();
+    expect(screen.getByText("1,500p")).toBeTruthy();
+    const searchGradeBadges = screen.getAllByTestId("riven-card-grade");
+    expect(searchGradeBadges.length).toBeGreaterThanOrEqual(2);
+    for (const badge of searchGradeBadges) {
+      expect(badge.textContent).toContain("Perfect");
+    }
+    const searchAttrGrades = screen
+      .getAllByTestId("riven-card-attr-grade")
+      .map((el) => el.textContent);
+    expect(searchAttrGrades).toContain("A-");
+    expect(searchAttrGrades).toContain("B+");
+
+    // Open Details on Hexa-satimna
+    const detailsButtons = screen.getAllByRole("button", { name: /^Details$/i });
+    fireEvent.click(detailsButtons[1]);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getAllByText("Perfect").length).toBeGreaterThan(0);
+
+    // Similar Rivens section renders Sati-hexatox with unified RivenCard design
+    const similarSection = within(dialog).getByTestId("similar-rivens-section");
+    await waitFor(() => {
+      expect(within(similarSection).getByText("Sati-hexatox")).toBeTruthy();
+    });
+    const similarCards = within(similarSection).getAllByTestId(
+      "similar-riven-card",
+    );
+    const similarCard = within(similarCards[0]);
+    expect(similarCard.getByTestId("riven-card-grade").textContent).toContain(
+      "Perfect",
+    );
+    const simAttrGrades = similarCard
+      .getAllByTestId("riven-card-attr-grade")
+      .map((el) => el.textContent);
+    expect(simAttrGrades).toContain("A-");
+    expect(simAttrGrades).toContain("B+");
+    expect(similarCard.getByText("MR 13")).toBeTruthy();
+    expect(similarCard.getByText("R8")).toBeTruthy();
+    expect(similarCard.getByText("58 rolls")).toBeTruthy();
+    expect(similarCard.getByText("SellerB")).toBeTruthy();
+    expect(similarCard.getByText("In-Game")).toBeTruthy();
+
+    // Drill into similar riven and close with Escape
+    fireEvent.click(similarCard.getByRole("button", { name: /^Details$/i }));
+    await waitFor(() => {
+      expect(within(dialog).getByText("Sati-hexatox")).toBeTruthy();
+    });
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(screen.getByText("Hexa-satimna")).toBeTruthy();
+    expect(
+      screen
+        .getAllByTestId("riven-card-grade")
+        .every((el) => el.textContent?.includes("Perfect")),
+    ).toBe(true);
+  });
 });

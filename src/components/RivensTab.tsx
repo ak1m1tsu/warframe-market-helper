@@ -23,6 +23,10 @@ import {
   filterAndSortRivenListingsClient,
   type RivenSourceTab,
 } from "../lib/riven";
+import {
+  evaluateRivenListingGrades,
+  type RivenListingGradeSummary,
+} from "../lib/rivenDetails";
 import { RivenFilterPanel } from "./RivenFilterPanel";
 import { RivenCard } from "./RivenCard";
 import { RivenSniperPanel } from "./RivenSniperPanel";
@@ -157,6 +161,39 @@ export function RivensTab({
     [listings, sourceTab, sortBy],
   );
 
+  const weaponBySlug = useMemo(() => {
+    const map = new Map<string, RivenWeapon>();
+    for (const w of weapons) {
+      map.set(w.slug.toLowerCase(), w);
+    }
+    return map;
+  }, [weapons]);
+
+  const weaponByName = useMemo(() => {
+    const map = new Map<string, RivenWeapon>();
+    for (const w of weapons) {
+      map.set(w.name.toLowerCase(), w);
+    }
+    return map;
+  }, [weapons]);
+
+  const listingGradesByKey = useMemo(() => {
+    const map = new Map<string, RivenListingGradeSummary>();
+    for (const listing of visibleListings) {
+      const slug = listing.weaponSlug.toLowerCase();
+      const weapon =
+        weaponBySlug.get(slug) ??
+        weaponByName.get(listing.weaponName.toLowerCase()) ??
+        null;
+      const details = weaponDetailsMap?.[slug] ?? null;
+      map.set(
+        `${listing.source}-${listing.id}`,
+        evaluateRivenListingGrades(listing, weapon, details),
+      );
+    }
+    return map;
+  }, [visibleListings, weaponBySlug, weaponByName, weaponDetailsMap]);
+
   const sourceCounts = useMemo(() => {
     let wfm = 0;
     let rm = 0;
@@ -170,6 +207,7 @@ export function RivensTab({
   async function handleSearch() {
     setSearching(true);
     setSearchError(null);
+    void ensureWeaponDetailsLoaded(false);
     try {
       const res = await ipc.searchRivens({ ...filter, sortBy });
       setListings(res.listings);
@@ -493,15 +531,22 @@ export function RivensTab({
               </div>
             ) : visibleListings.length > 0 ? (
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-                {visibleListings.map((listing) => (
-                  <RivenCard
-                    key={`${listing.source}-${listing.id}`}
-                    listing={listing}
-                    onCopyWhisper={onCopyWhisper}
-                    onOpenDetails={handleOpenDetails}
-                    onError={(msg) => onNotify(msg, "error")}
-                  />
-                ))}
+                {visibleListings.map((listing) => {
+                  const key = `${listing.source}-${listing.id}`;
+                  const grade = listingGradesByKey.get(key);
+                  return (
+                    <RivenCard
+                      key={key}
+                      listing={listing}
+                      overallGrade={grade?.overall.grade}
+                      overallGradeSummary={grade?.overall.summary}
+                      evaluatedModifiers={grade?.modifiers}
+                      onCopyWhisper={onCopyWhisper}
+                      onOpenDetails={handleOpenDetails}
+                      onError={(msg) => onNotify(msg, "error")}
+                    />
+                  );
+                })}
               </div>
             ) : hasSearched ? (
               <div

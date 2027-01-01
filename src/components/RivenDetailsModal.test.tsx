@@ -511,4 +511,49 @@ describe("RivenDetailsModal", () => {
     // Cache hit — still only 1 searchRivens call
     expect(searchRivensMock).toHaveBeenCalledTimes(1);
   });
+
+  it("renders similar rivens using unified RivenCard with name, chips, attribute values, grades, and seller status", async () => {
+    render(
+      <RivenDetailsModal
+        open={true}
+        listing={PHANTASMA_LISTING}
+        weapon={PHANTASMA_WEAPON}
+        weaponDetails={PHANTASMA_DETAILS}
+        attributes={ATTRS}
+        canGoBack={false}
+        onBack={vi.fn()}
+        onSelectSimilar={vi.fn()}
+        onClose={vi.fn()}
+        onCopyWhisper={vi.fn()}
+      />,
+    );
+
+    const similarSection = screen.getByTestId("similar-rivens-section");
+    await waitFor(() => {
+      expect(within(similarSection).getByText("Sati-hexacan")).toBeTruthy();
+    });
+
+    const cards = within(similarSection).getAllByTestId("similar-riven-card");
+    const wfmCard = cards.find((c) => c.textContent?.includes("Sati-hexacan"));
+    expect(wfmCard).toBeTruthy();
+
+    const scoped = within(wfmCard!);
+    expect(scoped.getByText("Sati-hexacan")).toBeTruthy();
+    expect(scoped.getByText("MR 10")).toBeTruthy();
+    expect(scoped.getByText("R8")).toBeTruthy();
+    expect(scoped.getByText("12 rolls")).toBeTruthy();
+    expect(scoped.getByText(/\+140\.8%/)).toBeTruthy();
+    expect(scoped.getByTestId("riven-card-grade").textContent).toContain(
+      "Perfect",
+    );
+    const attrGrades = scoped
+      .getAllByTestId("riven-card-attr-grade")
+      .map((el) => el.textContent);
+    expect(attrGrades).toContain("A-");
+    expect(attrGrades).toContain("B+");
+    expect(scoped.getByText("SellerWfm")).toBeTruthy();
+    expect(scoped.getByText("Online")).toBeTruthy();
+    expect(scoped.getByRole("button", { name: /^Details$/i })).toBeTruthy();
+    expect(scoped.getByRole("button", { name: /^Website$/i })).toBeTruthy();
+  });
 });

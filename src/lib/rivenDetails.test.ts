@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import type {
   RivenListing,
   RivenWeapon,
+  RivenWeaponDetailsEntry,
   RivenWeaponVariant,
 } from "../types/wfm";
 import { getRivenRecommendations } from "./rivenRecommendations";
 import {
   detectBaselineVariant,
   evaluateOverallRivenGrade,
+  evaluateRivenListingGrades,
   evaluateRivenModifiers,
   getRivenDrain,
   scoreAndFilterSimilarRivens,
@@ -679,5 +681,107 @@ describe("rivenDetails", () => {
       ACCELTRA_VARIANTS[0],
     );
     expect(newest[0].listing.id).toBe("c3");
+  });
+
+  it("evaluateRivenListingGrades computes identical overall & modifier grades to Details", () => {
+    const detailsEntry: RivenWeaponDetailsEntry = {
+      weaponSlug: "phantasma",
+      variants: PHANTASMA_VARIANTS,
+    };
+    const result = evaluateRivenListingGrades(
+      PHANTASMA_LISTING,
+      PHANTASMA,
+      detailsEntry,
+    );
+
+    expect(result.overall.grade).toBe("Perfect");
+    expect(result.baselineVariant?.name).toBe("Phantasma");
+    expect(result.modifiers.map((m) => m.letterGrade)).toEqual([
+      "A-",
+      "B+",
+      "A",
+      "A",
+    ]);
+  });
+
+  it("evaluateRivenListingGrades handles variant-entered values, missing weapon/details, and empty attributes gracefully", () => {
+    const detailsEntry: RivenWeaponDetailsEntry = {
+      weaponSlug: "phantasma",
+      variants: PHANTASMA_VARIANTS,
+    };
+    const primeRatio = 0.7 / 1.2;
+    const primeEnteredListing = makeListing({
+      ...PHANTASMA_LISTING,
+      attributes: PHANTASMA_LISTING.attributes.map((a) => ({
+        ...a,
+        value: Number((a.value * primeRatio).toFixed(1)),
+      })),
+    });
+
+    const primeResult = evaluateRivenListingGrades(
+      primeEnteredListing,
+      PHANTASMA,
+      detailsEntry,
+    );
+    expect(primeResult.baselineVariant?.name).toBe("Phantasma Prime");
+    expect(primeResult.modifiers.map((m) => m.letterGrade)).toEqual([
+      "A-",
+      "B+",
+      "A",
+      "A",
+    ]);
+    expect(primeResult.overall.grade).toBe("Perfect");
+
+    const noWeaponResult = evaluateRivenListingGrades(
+      PHANTASMA_LISTING,
+      null,
+      null,
+    );
+    expect(noWeaponResult.modifiers.every((m) => !m.hasRange)).toBe(true);
+    expect(noWeaponResult.overall.grade).toBeDefined();
+
+    const emptyResult = evaluateRivenListingGrades(
+      makeListing({ attributes: [] }),
+      PHANTASMA,
+      null,
+    );
+    expect(emptyResult.overall.grade).toBe("Bad");
+    expect(emptyResult.modifiers).toEqual([]);
+  });
+
+  it("scoreAndFilterSimilarRivens returns evaluatedModifiers, overallGradeSummary, and per-candidate variant detection", () => {
+    const phRecs = getRivenRecommendations("phantasma", "shotgun");
+    const primeRatio = 0.7 / 1.2;
+    const primeCandidate = makeListing({
+      ...PHANTASMA_LISTING,
+      id: "ph_prime_sim",
+      attributes: PHANTASMA_LISTING.attributes.map((a) => ({
+        ...a,
+        value: Number((a.value * primeRatio).toFixed(1)),
+      })),
+    });
+
+    const results = scoreAndFilterSimilarRivens(
+      PHANTASMA_LISTING,
+      [PHANTASMA_LISTING, primeCandidate],
+      "all",
+      "best_match",
+      PHANTASMA,
+      phRecs,
+      PHANTASMA_VARIANTS[0],
+      PHANTASMA_VARIANTS,
+    );
+
+    expect(results).toHaveLength(1);
+    expect(results[0].overallGrade).toBe("Perfect");
+    expect(results[0].overallGradeSummary.length).toBeGreaterThan(0);
+    expect(results[0].evaluatedModifiers).toHaveLength(4);
+    expect(results[0].evaluatedModifiers.every((m) => m.hasRange)).toBe(true);
+    expect(results[0].evaluatedModifiers.map((m) => m.letterGrade)).toEqual([
+      "A-",
+      "B+",
+      "A",
+      "A",
+    ]);
   });
 });

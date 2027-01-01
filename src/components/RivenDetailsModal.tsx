@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   Check,
-  ChevronRight,
   Copy,
   ExternalLink,
   Info,
@@ -16,7 +15,6 @@ import type {
   ItemShort,
   RivenAttributeMeta,
   RivenListing,
-  RivenSellerStatus,
   RivenSortBy,
   RivenWeapon,
   RivenWeaponDetailsEntry,
@@ -24,15 +22,20 @@ import type {
 import * as ipc from "../lib/ipc";
 import { formatRivenAttrValue, type RivenSourceTab } from "../lib/riven";
 import {
+  formatRivenPrice,
+  getGradeBadgeStyle,
+  getLetterBadgeClass,
+  getSellerStatusBadge,
+  getSourceBadge,
+  getTierIconClass,
+} from "../lib/rivenCardStyles";
+import {
   detectBaselineVariant,
   evaluateOverallRivenGrade,
   evaluateRivenModifiers,
   getRivenDrain,
   resolveWeaponVariants,
   scoreAndFilterSimilarRivens,
-  type ModifierTier,
-  type RivenOverallGrade,
-  type RivenRollLetterGrade,
 } from "../lib/rivenDetails";
 import { getRivenRecommendations } from "../lib/rivenRecommendations";
 import {
@@ -40,6 +43,7 @@ import {
   setCachedSimilarRivens,
 } from "../lib/rivenSimilarCache";
 import { ItemImage } from "./ItemImage";
+import { RivenCard } from "./RivenCard";
 
 export interface RivenDetailsModalProps {
   open: boolean;
@@ -53,107 +57,6 @@ export interface RivenDetailsModalProps {
   onClose: () => void;
   onCopyWhisper: (message: string, sellerName: string) => Promise<void> | void;
   onError?: (message: string) => void;
-}
-
-function getGradeBadgeStyle(grade: RivenOverallGrade): {
-  bg: string;
-  border: string;
-  text: string;
-  iconBg: string;
-} {
-  switch (grade) {
-    case "Perfect":
-      return {
-        bg: "bg-purple-500/15",
-        border: "border-purple-400/50",
-        text: "text-purple-200",
-        iconBg: "bg-amber-500/20 text-amber-300 border-amber-400/50",
-      };
-    case "Great":
-      return {
-        bg: "bg-cyan/15",
-        border: "border-cyan/50",
-        text: "text-cyan",
-        iconBg: "bg-cyan/20 text-cyan border-cyan/50",
-      };
-    case "Good":
-      return {
-        bg: "bg-ingame/15",
-        border: "border-ingame/50",
-        text: "text-[#86efac]",
-        iconBg: "bg-ingame/20 text-[#86efac] border-ingame/50",
-      };
-    case "Decent":
-      return {
-        bg: "bg-amber-500/15",
-        border: "border-amber-400/40",
-        text: "text-amber-200",
-        iconBg: "bg-amber-500/20 text-amber-300 border-amber-400/40",
-      };
-    default:
-      return {
-        bg: "bg-rose-500/15",
-        border: "border-rose-400/40",
-        text: "text-rose-200",
-        iconBg: "bg-rose-500/20 text-rose-300 border-rose-400/40",
-      };
-  }
-}
-
-function getLetterBadgeClass(grade?: RivenRollLetterGrade): string {
-  if (!grade) return "border-border bg-elevated text-muted";
-  if (grade === "S" || grade === "A+" || grade === "A" || grade === "A-") {
-    return "border-cyan/40 bg-cyan/10 text-cyan";
-  }
-  if (grade === "B+" || grade === "B" || grade === "B-") {
-    return "border-purple-400/40 bg-purple-500/15 text-purple-200";
-  }
-  return "border-amber-500/40 bg-amber-500/10 text-amber-200";
-}
-
-function getTierIconClass(tier: ModifierTier): string {
-  switch (tier) {
-    case "core":
-      return "border-amber-400/60 bg-amber-500/20 text-amber-300";
-    case "recommended":
-    case "preferred_negative":
-      return "border-ingame/60 bg-ingame/20 text-[#86efac]";
-    case "harmful_negative":
-      return "border-rose-400/60 bg-rose-500/20 text-rose-300";
-    default:
-      return "border-border bg-elevated text-muted";
-  }
-}
-
-function getSellerStatusBadge(status: RivenSellerStatus) {
-  switch (status) {
-    case "ingame":
-      return { label: "In-Game", dot: "bg-ingame", text: "text-[#86efac]" };
-    case "online":
-      return { label: "Online", dot: "bg-online", text: "text-[#fcd34d]" };
-    case "offline":
-      return { label: "Offline", dot: "bg-invisible", text: "text-muted" };
-    default:
-      return { label: "Unknown", dot: "bg-invisible/60", text: "text-muted" };
-  }
-}
-
-function getSourceBadge(source: RivenListing["source"]) {
-  if (source === "warframe_market") {
-    return {
-      label: "warframe.market",
-      className: "border-cyan/40 bg-cyan/10 text-cyan",
-    };
-  }
-  return {
-    label: "riven.market",
-    className: "border-purple-400/40 bg-purple-500/15 text-purple-300",
-  };
-}
-
-function formatPrice(value?: number): string {
-  if (typeof value !== "number") return "Offer";
-  return `${value.toLocaleString()}p`;
 }
 
 function getAttributeLabel(slug: string, attributes: RivenAttributeMeta[]): string {
@@ -353,6 +256,7 @@ export function RivenDetailsModal({
       weapon,
       recommendations,
       baselineVariant,
+      variants,
     );
   }, [
     listing,
@@ -361,6 +265,7 @@ export function RivenDetailsModal({
     weapon,
     recommendations,
     baselineVariant,
+    variants,
   ]);
 
   const visibleSimilar = useMemo(() => {
@@ -373,6 +278,7 @@ export function RivenDetailsModal({
       weapon,
       recommendations,
       baselineVariant,
+      variants,
     );
   }, [
     listing,
@@ -382,6 +288,7 @@ export function RivenDetailsModal({
     weapon,
     recommendations,
     baselineVariant,
+    variants,
   ]);
 
   const similarCounts = useMemo(() => {
@@ -558,7 +465,7 @@ export function RivenDetailsModal({
                 {sourceBadge.label}
               </span>
               <span className="font-mono text-base font-bold text-gold">
-                {formatPrice(listing.price)}
+                {formatRivenPrice(listing.price)}
               </span>
               {!listing.isDirectSell &&
                 (typeof listing.topBid === "number" ||
@@ -981,12 +888,12 @@ export function RivenDetailsModal({
                 </button>
               </div>
             ) : similarLoading ? (
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-                {[0, 1, 2, 3].map((n) => (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {[0, 1, 2].map((n) => (
                   <div
                     key={n}
                     style={{ borderRadius: "var(--ui-radius)" }}
-                    className="h-36 animate-pulse border border-border bg-surface/60"
+                    className="h-44 animate-pulse border border-border bg-surface/60"
                   />
                 ))}
               </div>
@@ -998,81 +905,20 @@ export function RivenDetailsModal({
                 No similar rivens found for this weapon.
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {visibleSimilar.map((item) => {
                   const sim = item.listing;
-                  const simSource = getSourceBadge(sim.source);
-                  const simGradeStyle = getGradeBadgeStyle(item.overallGrade);
                   return (
-                    <article
+                    <RivenCard
                       key={`${sim.source}-${sim.id}`}
-                      data-testid="similar-riven-card"
-                      style={{ borderRadius: "var(--ui-radius)" }}
-                      className="flex flex-col gap-2 border border-border bg-surface p-2.5 transition-colors hover:border-cyan/40"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${simSource.className}`}
-                        >
-                          {simSource.label}
-                        </span>
-                        <span className="font-mono text-sm font-bold text-gold">
-                          {formatPrice(sim.price)}
-                        </span>
-                      </div>
-
-                      <ul className="space-y-0.5 text-[11px]">
-                        {sim.attributes.map((attr, idx) => (
-                          <li
-                            key={`${attr.slug}-${idx}`}
-                            className={`truncate ${
-                              attr.positive
-                                ? attr.matched
-                                  ? "font-semibold text-cyan"
-                                  : "text-foreground/75"
-                                : attr.matched
-                                  ? "font-semibold text-rose-300"
-                                  : "text-rose-400/75"
-                            }`}
-                          >
-                            {attr.positive ? "+" : "-"}
-                            {attr.name}
-                          </li>
-                        ))}
-                      </ul>
-
-                      <div className="flex items-center justify-between gap-1 text-[10px]">
-                        <span className="font-mono text-muted">
-                          {item.matchPercent}% match
-                        </span>
-                        <span
-                          className={`rounded border px-1.5 py-0.5 font-medium ${simGradeStyle.bg} ${simGradeStyle.border} ${simGradeStyle.text}`}
-                        >
-                          {item.overallGrade}
-                        </span>
-                      </div>
-
-                      <div className="mt-auto flex items-center gap-1.5 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => onSelectSimilar(sim)}
-                          style={{ borderRadius: "var(--ui-radius)" }}
-                          className="flex flex-1 items-center justify-center gap-0.5 border border-border bg-elevated px-2 py-1 text-[11px] font-medium text-foreground transition-colors hover:border-cyan/60 hover:text-cyan"
-                        >
-                          Details
-                          <ChevronRight className="h-3 w-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenUrl(sim.listingUrl)}
-                          style={{ borderRadius: "var(--ui-radius)" }}
-                          className="flex items-center justify-center gap-1 border border-border bg-elevated px-2 py-1 text-[11px] font-medium text-foreground transition-colors hover:border-gold/60 hover:text-gold"
-                        >
-                          Website
-                          <ExternalLink className="h-3 w-3" />
-                        </button>
-                      </div>
-                    </article>
+                      listing={sim}
+                      overallGrade={item.overallGrade}
+                      overallGradeSummary={item.overallGradeSummary}
+                      evaluatedModifiers={item.evaluatedModifiers}
+                      onOpenDetails={onSelectSimilar}
+                      onError={onError}
+                      testId="similar-riven-card"
+                    />
                   );
                 })}
               </div>
